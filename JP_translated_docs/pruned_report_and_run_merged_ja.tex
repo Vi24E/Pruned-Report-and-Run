@@ -1,0 +1,770 @@
+% !TeX program = lualatex
+\RequirePackage{fix-cm}
+\documentclass[a4paper,11pt]{ltjsarticle}
+\usepackage[left=20mm,right=20mm,top=20mm,bottom=22mm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{enumitem,booktabs,array,float}
+\usepackage{xcolor}
+\definecolor{diffgray}{gray}{0.90}
+\newcommand{\hl}{%
+	\makebox[0pt][l]{%
+		\color{diffgray}\rule[-0.25\baselineskip]{\dimexpr\linewidth-2em\relax}{1.0\baselineskip}%
+	}%
+}
+\usepackage{algorithm}
+\usepackage{listings}
+\lstset{
+	basicstyle=\ttfamily\small,
+	numbers=left,
+	numberstyle=\tiny,
+	numbersep=8pt,
+	tabsize=3,
+	keepspaces=true,
+	xleftmargin=2em,
+	escapeinside={(*@}{@*)}
+}
+\usepackage[hidelinks]{hyperref}
+\urlstyle{same}
+\setlength{\parskip}{0.35\baselineskip}
+\setlength{\emergencystretch}{3em}
+\setlist{itemsep=2pt,topsep=4pt}
+\theoremstyle{definition}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\renewcommand{\qedsymbol}{\ensuremath{\blacksquare}}
+\DeclareMathOperator{\dist}{dist}
+\DeclareMathOperator{\hop}{hop}
+\newcommand{\key}[2]{(D[#1,#2],#2)}
+\newcommand{\settled}{\texttt{settled}}
+\newcommand{\ptr}{\texttt{ptr}}
+\newcommand{\topop}{\texttt{top()}}
+\newcommand{\vtx}{\texttt{vertex}}
+\floatname{algorithm}{Algorithm}
+\title{Pruned Report-and-Run: An Optimal APSP Algorithm under the Path-Comparison Model}
+\author{Ken-ichi Kawarabayashi \and Yu Kohara \and Takuma Masuda}
+\date{December 5, 2026}
+\begin{document}
+\raggedbottom
+\maketitle
+
+\begin{abstract}
+$n$ 頂点 $m$ 辺の任意の実数重み付き有向グラフの全点対最短経路問題（APSP）を path-comparison model 下で決定的 $O(n(n + m))$ 時間で解き、負閉路があればそれを検出する Pruned Report-and-Run（PR\&R）アルゴリズムを与える。このアルゴリズムは、path-comparison model 下での APSP の計算量の理論下界に全ての密度のグラフで一致し、Karger, Koller, and Phillips (1993) の提言から 30 年以上にわたる上界と下界のギャップを閉じる。本論文ではまず、隣接する頂点間で最短経路の情報を共有し（Report）、全頂点で最短距離の確定および辺の緩和を行う（Run）Report-and-Run（R\&R）アルゴリズムを導入する。R\&R への本質的な改善として、最短経路の suffix に注目した Report の枝刈りを行うことで、経路長比較の回数を $O(nm)$ に抑え、全体の時間計算量を $O(n(n + m))$ とする。また、近傍 $k$ 頂点探索や実用上のヒューリスティクスといった変種についても論じる。
+\end{abstract}
+
+\section{Introduction}
+
+$G = (V, E, w)$ を $n = |V|$ 頂点、$m = |E|$ 辺、辺重み関数 $w: E \to \mathbb R$ を持つ有向グラフとする。$G$ に負閉路が存在しないとき、全点対最短路問題（APSP）とは、すべての順序対 $(s, t) \in V^2$ について最短経路を求める問題である（計算モデルに応じて最短経路長行列または predecessor matrix を出力する。到達不能な対については $\infty$ または未定義とする）。負閉路が存在する場合にはそれを検出する。
+
+まず本論文では、Report-and-Run algorithm（R\&R algorithm）を導入する。R\&R algorithm は Dijkstra 法と同様に各始点から距離の小さい順に頂点を確定していくが、次に確定すべき頂点を Priority Queue ではなく、隣接する始点からの通知（``Report''）と Stack による候補管理によって見つける。最大入出次数が定数の有向グラフでは Report の総費用を辺の緩和に償却できるため、APSP を決定的 $O(n^2)$ 時間で解ける。
+
+R\&R algorithm で定数次数の仮定が必要になるのは、ある始点 $u$ のスタック先頭が更新されるたびに $u$ の全入辺を走査して通知を行う点にある。そこで、各最短経路の最初の辺と最後の辺を記録し、必要な頂点のみに通知を行うことで、定数次数の仮定を不要にする。Pruned Report-and-Run algorithm（PR\&R algorithm）は、この通知の枝刈りを行った R\&R の改良版である。
+
+\begin{theorem}\label{thm:main}
+任意の実数重みを持つ有向グラフに対して、path-comparison model下で負閉路が存在すればそれを検出し、そうでなければ全点対最短路（predecessor matrix）を求める決定的$O(n(n + m))$時間・$O(n^2 + m)$空間のアルゴリズムが存在する。特に、経路長比較の回数は$O(nm)$である。
+\end{theorem}
+
+Karger、Koller、Phillips~\cite[Corollary~3.5]{kkp}は、path-comparison model~\cite[Definition~6]{kkp}において、$m = \Omega(n)$の単純有向グラフ上のAPSPには最悪$\Omega(nm)$回の経路長比較が必要であることを示した。そのため、PR\&Rは単純有向グラフに対してこの下界を達成するアルゴリズムである。なお、$m = o(n)$の時も出力サイズの下界である$\Omega(n^2)$を達成しており、あらゆるグラフ密度に対して最適である。
+
+\subsection{Related Work}
+APSP の古典的な結果として、Floyd--Warshall Algorithm~\cite{floyd1962,warshall1962} による $O(n^3)$ アルゴリズムが知られている。また、非負実数重みのグラフにおいて、Fibonacci Heap~\cite{fibonacci} を用いた Dijkstra 法~\cite{dijkstra} を各頂点から用いると $O(mn + n^2 \log n)$ 時間のアルゴリズムが得られ、Pettie~\cite{pettie2004} はこれを比較・加算モデル下で $O(mn + n^2 \log \log n)$ に改善した。PR\&R algorithm は比較・加算モデルにおいても、$m = o(n \log \log n)$ の領域で Pettie の時間計算量を改善する。比較・加算計算量（全体の実行時間ではなく、比較と加算の回数のみを数える場合）に関しては、Pettie~\cite{pettie2002} が一般の有向グラフに対して $O(mn \log \alpha(m, n))$ の上界を示している\footnote{$\alpha$ は逆 Ackermann 関数を表す。}。
+
+別のモデルにおいて、非負整数重みで word-RAM モデル下では、Orlin と V\'egh~\cite{orlin-vegh} が $O(nm)$ の結果を与えている。また、無向グラフにおいて Pettie--Ramachandran~\cite{pettie-ramachandran2005} は $O(mn \log \alpha(m, n))$ 時間のアルゴリズムを与えており、本論文は疎な無向グラフの結果も改善する。密グラフにおいては、長らく word-RAM モデル下の多項式有界整数重み付き有向グラフで任意の定数 $\varepsilon > 0$ に対して $O(n^{3 - \varepsilon})$ 時間のアルゴリズムは存在しないという APSP 予想が存在したが、これは Alman and Vassilevska Williams~\cite{alman-williams2026} によって決定的 $O(n^{2.9995})$ 時間アルゴリズム（および既知の帰着による実数重み版 APSP 予想の否定）が与えられ、予想は偽であると判明した。
+
+また、Karger、Koller、Phillips~\cite{kkp}は、上述の$\Omega(nm)$の下界とともに、全始点から同時に最短経路を探索して始点間で情報を共有する Hidden Paths Algorithm（$O(m^* n + n^2 \log n)$時間、ここで $m^*$は最短経路に含まれる辺数）を提案している。この発想に基づき、Brodnik と Grgurovi\v{c}~\cite{brodnik-grgurovic} も各始点ごとのソート済み確定リスト、辺ポインタ、およびラウンドごとの確定を管理する手法を提案しているが、同じリスト位置にある候補間の依存関係を補助的な単一始点最短路計算で解決しているため、疎なグラフに対して $O(n^2)$ 時間は達成しない。複数始点間で情報を共有する点では R\&R や PR\&R と発想が近いが、path-comparison model においては $m = o(n \log n)$ の領域で30年以上にわたり従来の上界と$\Omega(nm)$の下界の間にギャップが残されていた。本論文はこの下界に一致する上界を与えることで、この長年のギャップを閉じる。
+
+\paragraph{Models of computation.}
+この論文では主に path-comparison model~\cite[Definition~6]{kkp} を用いる。このモデルにおいては、辺重みへのアクセスはグラフ上の二つのパス $\pi_1, \pi_2$（閉路を含む walk や空パスも許容する）を入力し、その重みを $O(1)$ 時間で比較するオラクルを通じてのみ行われる\footnote{パスの連結はポインタ表現等により $O(1)$ 時間で行えるものとする。}。そのため、出力は距離そのものではなく、最短経路における predecessor を保存する predecessor matrix を以て行う。なお、辺の比較以外の頂点 ID やホップ数の管理等は標準的な演算を許容し、時間計算量の上界の計算には全ての基本演算の回数を数える。また、本アルゴリズムは word-RAM モデルにおける word 単位の bit 演算を使用しない。
+
+系~\ref{cor:negative}および Section~\ref{sec:discussion}--\ref{sec:prr-operation-counts}（別途断る場合を除く）で扱う比較・加算モデルにおいては、辺重みを比較及び加算のみが可能な実数として扱い、これらの操作は$O(1)$とする。その他は同様のモデルを用いて時間計算量を計算する。上述の$\Omega(nm)$はpath-comparison modelにおけるものであり、比較・加算モデルにおける下界でないことに注意せよ。
+
+\section{Preliminaries and Overview}\label{sec:overview}
+
+Section~\ref{sec:negative}を除き、辺重みが非負である有向グラフを仮定する。非負重みの下では自己ループは削除でき、多重辺は各頂点対について最小重みの辺のみを残せばよい（直接添字付けにより $O(n^2 + m)$ 時間・$O(n^2)$ 空間、高々 $m$ 回の辺重み比較で前処理できる）。したがって、単純な有向グラフを仮定しても一般性を失わない。簡単のため、Section~\ref{sec:overview}--\ref{sec:prr}では距離対$D[s, v]$を用いてアルゴリズムを述べ、path-comparison model での実装および負重みへの対応は Section~\ref{sec:complexity} で確認する。
+
+\paragraph{Notation.}
+各頂点には $0, \ldots, n - 1$ の相異なる頂点 ID を割り当て、配列の添字およびタイブレークに用いる。配列およびリストの添字は 0-index とする。始点 $s$ から到達可能な頂点 $v$ に対し、$\dist(s, v)$ を $s$ から $v$ への最短経路長、$\hop(s, v)$ を最短路のうち最小の辺数として、
+\[
+	\delta(s, v) = (\dist(s, v), \hop(s, v)), \qquad
+	\kappa(s, v) = (\delta(s, v), v)
+\]
+と定める。距離対$\delta$およびキー$\kappa$は、それぞれ辞書順で比較することとする。距離対の加算は成分ごとに行い、$(d, \ell) + (d', \ell') \coloneq (d + d', \ell + \ell')$ とする。また、辺$e = (x, t)$の重みの加算は、$(w(e), 1)$の加算として表現される。この時、重み0の辺を含む任意の辺を使用すると、距離対は狭義単調増加する。
+
+なお、到達不能な頂点 $v$ については $\delta(s, v) = \kappa(s, v) = \infty$ とする。ここで $\infty$ は任意の有限な距離対・キー・頂点 ID より大きいものとし、$(\infty, v) = \infty$、$\infty + (w, 1) = \infty$ とする\footnote{$\infty$の距離成分が必要な際は、$\infty$として扱う。}。
+
+\subsection{Overview of R\&R}\label{sec:overview-rr}
+
+通常の Dijkstra 法では、始点ごとに Priority Queue を用いて次に確定する頂点を選ぶ必要がある。しかし APSP では全ての始点をラウンドごとに処理し、確定した頂点の情報を別の頂点と共有することができる。R\&R algorithm では、各始点 $s$ について確定済み頂点の昇順リスト $L[s]$ を管理し、その頂点集合を $S_s$ と書く。また、未確定頂点の候補スタック $H[s]$ を持ち、最初に各 $s \in V$ について $D[s, s] = (0, 0)$ として自分自身を確定して全出辺を緩和した後、以下の Report と Run の組を $n - 1$ 回反復する。
+\begin{enumerate}
+	\item \textbf{Report：} 各辺 $e = (s, u) \in E$ について、$L[u] \setminus S_s$ の最初の頂点を探して $s$ に通知し、見つからなければ $H[u]$ が空でないときに限り $H[u].\topop.\vtx$ を通知する（Initial Report）。通知により $H[u].\topop$ が改善されるたびに、$u$ の全入辺 $(s, u)$ に関して更新後の先頭頂点を $s$ へ再度通知し、どのスタックの $\topop$ も改善されなくなれば終了する（Additional Report）。
+	\item \textbf{Run：} $H[s]$ が空でない各 $s \in V$ について、$H[s].\topop.\vtx$ の距離を確定して $H[s]$ から取り除き、その全出辺を緩和する。
+\end{enumerate}
+
+このアルゴリズムは次数に関係なく正当性が保証される（Section~\ref{sec:rr}）。また、最大入出次数が定数の有向グラフでは Report の総費用を辺の緩和に償却できるため、決定的 $O(n^2)$ 時間で動作する（Appendix~\ref{app:rr-complexity}）。
+
+\subsection{Overview of PR\&R}\label{sec:intuition}
+
+R\&R algorithm では $H[u]. \topop$ が頂点 $t$ に更新されるたびに、$u$ はすべての入辺 $(s, u) \in E$ に対して $t$ を通知していた。しかし、本当に全ての $s$ に対して通知を行う必要があるのだろうか？
+
+$t$ が始点 $s$ から次に確定すべき頂点、すなわち未確定の頂点のうちキー $\kappa(s, \cdot)$ が最小であるとする。この最短経路が少なくとも 2 辺からなり、
+\[
+	\pi(s, t) = s \to u \leadsto x \to t
+\]
+であるとする\footnote{$u = x$ の場合、すなわち $\pi(s, t) = s \to u \to t$ も含む。1 辺のみ（$s \to t$）の場合は Initial Report で直接通知される。}。
+
+ここで、Section~\ref{sec:prr} で定めるタイブレーク規則の下では、$\pi(s, t)$ の任意の部分経路もまた同じ規則で一意に定まる最短経路である（すなわち $\pi(u, t)$ や $\pi(s, x)$ は $\pi(s, t)$ の部分経路である）\footnote{もし部分経路が同じタイブレーク規則の下で最小でない場合、元の経路の同じ部分をより小さいものに置き換えられるため矛盾。}。とくに、
+\begin{enumerate}
+	\item $u$ から $t$ への最短経路 $\pi(u, t)$ は $\pi(s, t)$ の suffix であり、最後の辺 $(x, t)$ を共有する。よって $\pi(u, t)$ の predecessor の情報から $x$ を特定できる。
+	\item 頂点 $x$ は $t$ より真に小さい距離対を持つため、$x \in S_s$ であり、かつ $\pi(s, x)$ の最初の辺は $(s, u)$ である。
+\end{enumerate}
+
+そこで、各頂点対 $(x, u)$ に対して $x \in S_s$ かつ $\pi(s, x)$ の最初の辺が $(s, u)$ である始点 $s$ のリストを $C[x, u]$ とする。すると、$H[u]. \topop$ が $t$ に更新されたとき、$u$ は最後の辺の始点 $x$ を調べる。$u$ が通知を送る必要がある頂点 $s$ は、$C[x, u]$ に属するもののみである。
+
+この枝刈りにより、実は Report の総費用は $O(nm)$ で抑えられる。
+\begin{itemize}
+	\item 頂点 $x$ を固定すると、各始点 $s \ne x$ について $\pi(s, x)$ の最初の辺は高々一つなので、$s$ が属するリスト $C[x, u]$ は高々一つである。よって $\sum_{u \in V} |C[x, u]| \le n - 1$ である。
+	\item リスト $C[x, u]$ の走査は $u$ が $x$ からの出辺 $e = (x, t)$ から候補 $t$ を通知するときであり、各組 $(u, e) \in V \times E$ に対する走査は全反復を通じて高々一度しか起きない（補題~\ref{lem:once}）。
+\end{itemize}
+すなわち、ある始点 $s$ が辺 $e$ に関して Additional Report で通知を受ける回数は全体で高々一度であるため、その総費用は $O(nm)$ である。
+
+\section{Report-and-Run (R\&R)}\label{sec:rr}
+
+\subsection{Algorithm and Pseudocode}\label{sec:rr-alg}
+
+R\&R algorithm は次の変数を管理する。
+\begin{itemize}
+	\item $D[s, v]$：$s$ から $v$ への暫定的な距離対（初期値は $\infty$）。
+	\item $\settled [s, v]$：$s$ から $v$ の距離が確定しているかのフラグ（初期値は $\texttt{false}$）。
+	\item $L[s]$：$s$ からの距離が確定した頂点の、$\kappa(s, \cdot)$ の昇順でのリスト。$L[s]$ に含まれる頂点集合を $S_s$ と書く。
+	\item $H[s]$：未確定頂点の挿入時点での候補キー $(D[s, v], v)$ を底から先頭に向かって狭義単調減少する順に保持するスタック\footnote{空のスタックの $\topop$ は $\infty$ とする。また、有限なキー $a = ((d, \ell), v)$ に対して $a.\vtx$ は $v$ を表す。}。
+	\item $\ptr [e]$：辺 $e = (s, u) \in E$ に対応する、走査していない $L[u]$ 上の最小の添字（初期値は $0$）。
+	\item $Q$：Report 中に $H[u]. \topop$ が改善された始点 $u$ を保持するスタック\footnote{取り出す順序は任意である。}。
+\end{itemize}
+
+手続き \texttt{Relax}、\texttt{Settle}、$\texttt{Offer}[Q]$、\texttt{Report} は入力グラフおよび \texttt{R\&R} が初期化する配列・リスト・スタックを共有状態として参照し、$\texttt{Offer}[Q](s, t)$ における $Q$ は参照渡しとする。擬似コードを Algorithms~\ref{alg:rr-sub} および~\ref{alg:rr-main} に示す。
+
+\begin{algorithm}[H]
+\caption{Subroutines for R\&R}
+\label{alg:rr-sub}
+\begin{lstlisting}
+Relax(s, x, t):
+	if settled[s, t]:
+		return
+	d = D[s, x] + (w(x, t), 1)
+	if d < D[s, t]:
+		D[s, t] = d
+
+// Settle vertex x from s and pop unnecessary entries from H[s]
+Settle(s, x):
+	settled[s, x] = true
+	L[s].append(x)
+	for each edge e = (x, t):
+		Relax(s, x, t)
+	while H[s] is nonempty and settled[s, H[s].top().vertex]:
+		H[s].pop()
+
+// Push candidate to H[s] and s to Q if it improves H[s].top()
+Offer[Q](s, t):
+	if settled[s, t]:
+		return
+	a = (D[s, t], t)
+	if a < H[s].top():
+		H[s].push(a)
+		Q.push(s)
+
+Report():
+	Q = empty stack
+	for each edge e = (s, u): // Initial Report
+		while ptr[e] < |L[u]| and settled[s, L[u][ptr[e]]]:
+			ptr[e] += 1
+		if ptr[e] < |L[u]|:
+			Offer[Q](s, L[u][ptr[e]])
+		else if H[u] is nonempty:
+			Offer[Q](s, H[u].top().vertex)
+
+	while Q is nonempty: // Additional Report
+		u = Q.pop()
+		t = H[u].top().vertex
+		for each incoming edge (s, u):
+			Offer[Q](s, t)
+\end{lstlisting}
+\end{algorithm}
+
+\begin{algorithm}[H]
+\caption{Report-and-Run (Main Loop)}
+\label{alg:rr-main}
+\begin{lstlisting}
+R&R(G):
+	D = Matrix(n, n, infinity)
+	settled = Matrix(n, n, false)
+	L[s] = empty list for each s
+	H[s] = empty stack for each s
+	ptr[e] = 0 for each edge e
+
+	for s in V:
+		D[s, s] = (0, 0)
+		Settle(s, s)
+
+	for r = 1,...,n - 1:
+		Report()
+		for s in V: // Run
+			if H[s] is nonempty:
+				Settle(s, H[s].top().vertex)
+
+	return the distance coordinate of D
+\end{lstlisting}
+\end{algorithm}
+
+\subsection{Correctness of R\&R}\label{sec:rr-correctness}
+
+補題~\ref{lem:report-base}・\ref{lem:path-prop} では、第 $r$ 反復（$1 \le r < n$）の開始時に、各始点 $v \in V$ について $L[v]$ が $v$ から到達可能な頂点を $\kappa(v, \cdot)$ の昇順に並べた列の先頭 $r$ 頂点（$r$ 個未満ならそのすべて）に一致し、すべての $w \in S_v$ に対して $D[v, w] = \delta(v, w)$ が成り立つと仮定する。また、$\kappa_s^* \coloneq \min_{v \notin S_s} \kappa(s, v)$ とする\footnote{空集合上の最小値は $\infty$ とする。}。
+
+\begin{lemma}[Termination and Lower Bound]\label{lem:report-base}
+Report 中に $D, L, \settled$ を変更せず $\texttt{Offer}[Q]$ のみを通じて $H, Q$ を更新するとき、\texttt{Report} は有限ステップで終了し、終了時に各 $s \in V$ について $H[s]. \topop \ge \kappa_s^*$ が成り立つ。
+\end{lemma}
+
+\begin{proof}
+Report 中に $D$ と $L$ は変化しない。固定した $s$ について \texttt{Offer} で $H[s]$ に push されるキー $(D[s, t], t)$ は、高々 $n$ 個の有限候補の間で狭義単調減少する。よって $Q$ への push 回数は有限であり、\texttt{Report} は有限ステップで終了する。
+
+また、反復開始時には \texttt{Settle} の処理により空でない $H[s]$ の先頭は $S_s$ に属さず、Report 中も \texttt{Offer} は $t \notin S_s$ のみを push する。さらに緩和の性質より $D[s, v] \ge \delta(s, v)$ であるから、終了時に $H[s]. \topop \ge \kappa_s^*$ が成り立つ。
+\end{proof}
+
+\begin{lemma}[Prefix Property on Shortest Paths]\label{lem:path-prop}
+$\kappa(s, t) = \kappa_s^* < \infty$ を満たす頂点 $t$ と $s$ から $t$ への最短経路 $\pi(s, t)$ 上の任意の頂点 $v$ について、$t \notin S_v$ ならば
+\[
+	S_v = S_s, \qquad \kappa(v, t) = \kappa_v^*, \qquad D[v, t] = \delta(v, t)
+\]
+が成り立つ。
+\end{lemma}
+
+\begin{proof}
+$\kappa(v, z) < \kappa(v, t)$ を満たす任意の頂点 $z$ に対し、$\delta(s, z) \le \delta(s, v) + \delta(v, z)$ および $\delta(s, t) = \delta(s, v) + \delta(v, t)$ が成り立つため、頂点 ID のタイブレークも含め $\kappa(s, z) < \kappa(s, t) = \kappa_s^*$、よって $z \in S_s$ が従う。したがって $t \notin S_v$ ならば $S_v \subseteq S_s$ であり、$|S_v| = |S_s| = r$ より $S_v = S_s$ かつ $\kappa(v, t) = \kappa_v^*$ が成り立つ。さらに $\pi(s, t)$ における $t$ の直前の頂点は $v$ からの距離対が $t$ より真に小さいためすでに $S_v$ に属して緩和済みであり、$D[v, t] = \delta(v, t)$ である。
+\end{proof}
+
+\begin{lemma}[Correctness of R\&R]\label{lem:rr-correct}
+R\&R の各反復 $r \in \{1, \ldots, n - 1\}$ において \texttt{Report} は有限ステップで終了し、終了時に各始点 $s \in V$ について $H[s]. \topop = \kappa_s^*$ が成り立つ。また、$r - 1$ 回の反復後（$1 \le r \le n$）に、各始点 $s \in V$ について $L[s]$ は $s$ から到達可能な頂点を $\kappa(s, \cdot)$ の昇順に並べた列の先頭 $r$ 頂点（$r$ 個未満ならそのすべて）に一致し、すべての $v \in S_s$ に対して $D[s, v] = \delta(s, v)$ が成り立つ。
+\end{lemma}
+
+\begin{proof}
+反復の回数 $r \in \{1, \ldots, n\}$ に関する帰納法で示す。$r = 1$ の時、各 $s \in V$ について $L[s] = [s]$ かつ $D[s, s] = (0, 0) = \delta(s, s)$ であり成り立つ。
+
+第 $r$ 反復（$1 \le r < n$）の開始時に主張が成り立つと仮定する。補題~\ref{lem:report-base} より \texttt{Report} は有限ステップで終了し、終了時に各 $s \in V$ で $H[s]. \topop \ge \kappa_s^*$ が成り立つ。
+
+等号 $H[s]. \topop = \kappa_s^*$ を示す。$\kappa_s^* = \infty$ なら自明である。$\kappa(s, t) = \kappa_s^* < \infty$ なる $t$ と最短経路 $\pi(s, t) = (p_0, \ldots, p_\ell)$（$p_0 = s, p_\ell = t$）に対し、$t \in S_{p_i}$ または Report 終了時に $H[p_i]. \topop = \kappa(p_i, t)$ となることを $i = \ell, \ldots, 0$ に関する逆向きの帰納法で示す。
+
+$i = \ell$ は $t \in S_t$ より自明である。$i < \ell$ で $t \notin S_{p_i}$ とし、$u = p_{i + 1}$ とおく。補題~\ref{lem:path-prop} より $S_{p_i} = S_s$、$\kappa(p_i, t) = \kappa_{p_i}^*$、$D[p_i, t] = \delta(p_i, t)$ である。
+\begin{itemize}
+	\item \textbf{$t \in S_u$ のとき：} $L[u]$ 上で $t$ より前の頂点はすべて $S_{p_i}$ に属するため、Initial Report で辺 $(p_i, u)$ から $\texttt{Offer}[Q](p_i, t)$ が呼ばれる。
+	\item \textbf{$t \notin S_u$ のとき：} $S_u = S_{p_i}$ かつ $\kappa(u, t) = \kappa_u^*$ であり、帰納法の仮定より終了時に $H[u]. \topop = \kappa_u^*$ である。Initial Report において辺 $(p_i, u)$ が処理される時点ですでに $H[u]. \topop = \kappa_u^*$ が成り立っていれば、$\ptr [(p_i, u)] = |L[u]|$ より $H[u]. \topop . \vtx = t$ がその場で通知される。そうでなければ $H[u]. \topop$ はその後に最小キー $\kappa_u^*$ へ更新されて以降変化しないため、Additional Report で $u$ が pop されたときに入辺 $(p_i, u)$ を通じて $\texttt{Offer}[Q](p_i, t)$ が呼ばれる。
+\end{itemize}
+いずれの場合も $D[p_i, t] = \delta(p_i, t)$ より $H[p_i]. \topop \le \kappa(p_i, t) = \kappa_{p_i}^*$ である。$i = 0$ の時、$H[s]. \topop = \kappa_s^*$ が従う。
+
+続く Run では、$\kappa_s^* < \infty$ なる各始点 $s \in V$ について $\kappa(s, t) = \kappa_s^*$ を満たす頂点 $t = H[s]. \topop . \vtx$ が $D[s, t] = \delta(s, t)$ で確定されるため、$r + 1$ についても主張が保たれる。
+\end{proof}
+
+補題~\ref{lem:rr-correct} で $r = n$ とすれば、R\&R の正当性が従う。定数次数グラフにおける R\&R の計算量は Appendix~\ref{app:rr-complexity} に示す。
+
+\section{Pruned Report-and-Run (PR\&R) and Correctness}\label{sec:prr}
+
+\subsection{Algorithm Description and Pseudocode}\label{sec:alg-desc}
+
+Section~\ref{sec:intuition} の着想を実現するため、R\&R algorithm に次の変数を追加する。
+\begin{itemize}
+	\item $P[s, t]$：$s$ から $t$ の暫定の経路における $t$ の predecessor\footnote{$P[s, t]$ および $S[s, t]$ の初期値はともに未定義とする。初期状態では $D[s, t] = \infty$ であるため、初回の緩和における比較 $(d, x) < (D[s, t], P[s, t])$ は第 1 成分のみで決まり、$P[s, t]$ の初期値は比較に用いられない。}。
+	\item $S[s, t]$：$s$ から $t$ の暫定の経路における $s$ の successor。
+	\item $C[x, u]$：$x \in S_s$ かつ $S[s, x] = u$ を満たす始点 $s \in V \setminus \{x\}$ のリスト。$s \ne x$ から $x$ が確定するときに $s$ を $C[x, S[s, x]]$ へ追加する。
+\end{itemize}
+
+各 $H[s]$（$s \in V$）および $Q$ は $V$ 上の\emph{deletable stack}として実装する。すなわち、双方向連結リストと頂点 ID で添字付けられたノードポインタ配列（未格納時は null）の組であり、1 つのスタック当たり $O(n)$ 空間を用いて所属判定・push・pop・既存頂点の削除をいずれも $O(1)$ 時間で実行できる。空間計算量を $O(n^2 + m)$ に抑えるため、$H[s]$ 内にすでに存在している頂点 $t$ が挿入される際は古いエントリを削除して小さい方のキーのみを残し、$Q$ へは未格納の始点のみを push する。
+
+\textbf{Tie-breaking.}
+\texttt{Relax}$(s, x, t)$ では、新しい暫定距離対 $d = D[s, x] + (w(x, t), 1)$ に対し、$(d, x) < (D[s, t], P[s, t])$ ならば $D[s, t], P[s, t], S[s, t]$ を更新する。すなわち、距離対が等しいときは predecessor の ID が小さい経路を採用する。これにより、到達可能な全ての頂点対 $(s, t)$ に対して、距離、辺数、終点から逆に読んだ頂点列の順に辞書順最小となる最短経路が一意に定まる。この経路を $\pi(s, t)$ と書く。
+
+Additional Report では、$Q$ から取り出した頂点 $u$ について現在の先頭頂点 $t = H[u]. \topop . \vtx$ とその predecessor $x = P[u, t]$ を求め、$u$ の全入辺の代わりに $s \in C[x, u]$ に対してのみ $t$ を通知する。PR\&R の擬似コードを Algorithms~\ref{alg:prr-sub} および~\ref{alg:prr-main} に示す。ハイライト部分は R\&R からの変更/追加箇所である。
+
+\begin{algorithm}[H]
+\caption{Subroutines for PR\&R (changes from Algorithm~\ref{alg:rr-sub} highlighted)}
+\label{alg:prr-sub}
+\begin{lstlisting}
+Relax(s, x, t):
+	if settled[s, t]:
+		return
+	d = D[s, x] + (w(x, t), 1)
+(*@\hl@*)	if (d, x) < (D[s, t], P[s, t]):
+		D[s, t] = d
+(*@\hl@*)		P[s, t] = x
+(*@\hl@*)		S[s, t] = (s == x ? t : S[s, x])
+
+// Settle vertex x from s and pop unnecessary entries from H[s]
+Settle(s, x):
+	settled[s, x] = true
+	L[s].append(x)
+(*@\hl@*)	if s != x:
+(*@\hl@*)		C[x, S[s, x]].append(s)
+	for each edge e = (x, t):
+		Relax(s, x, t)
+	while H[s] is nonempty and settled[s, H[s].top().vertex]:
+		H[s].pop()
+
+// Push candidate to H[s] and s to Q if it improves H[s].top()
+Offer[Q](s, t):
+	if settled[s, t]:
+		return
+	a = (D[s, t], t)
+	if a < H[s].top():
+(*@\hl@*)		if t in H[s]:
+(*@\hl@*)			H[s].removeVertex(t)
+		H[s].push(a)
+(*@\hl@*)		if s not in Q:
+			Q.push(s)
+
+Report():
+(*@\hl@*)	Q = empty deletable stack
+	for each edge e = (s, u): // Initial Report
+		while ptr[e] < |L[u]| and settled[s, L[u][ptr[e]]]:
+			ptr[e] += 1
+		if ptr[e] < |L[u]|:
+			Offer[Q](s, L[u][ptr[e]])
+		else if H[u] is nonempty:
+			Offer[Q](s, H[u].top().vertex)
+
+	while Q is nonempty: // Additional Report
+		u = Q.pop()
+		t = H[u].top().vertex
+(*@\hl@*)		x = P[u, t]
+(*@\hl@*)		for s in C[x, u]:
+			Offer[Q](s, t)
+\end{lstlisting}
+\end{algorithm}
+
+\begin{algorithm}[H]
+\caption{Pruned Report-and-Run (Main Loop; changes from Algorithm~\ref{alg:rr-main} highlighted)}
+\label{alg:prr-main}
+\begin{lstlisting}
+(*@\hl@*)PR&R(G):
+	D = Matrix(n, n, infinity)
+(*@\hl@*)	P = Matrix(n, n, undefined)
+(*@\hl@*)	S = Matrix(n, n, undefined)
+	settled = Matrix(n, n, false)
+	L[s] = empty list for each s
+(*@\hl@*)	H[s] = empty deletable stack for each s
+(*@\hl@*)	C[x, u] = empty list for each (x, u)
+	ptr[e] = 0 for each edge e
+
+	for s in V:
+		D[s, s] = (0, 0)
+		Settle(s, s)
+
+	for r = 1,...,n - 1:
+		Report()
+		for s in V: // Run
+			if H[s] is nonempty:
+				Settle(s, H[s].top().vertex)
+
+(*@\hl@*)	return P  // and the distance coordinate of D if available
+\end{lstlisting}
+\end{algorithm}
+
+\subsection{Correctness of PR\&R}\label{sec:prr-correctness}
+
+\begin{lemma}[Pruning Correctness]\label{lem:pruning}
+第 $r$ 反復（$1 \le r < n$）の開始時に、各始点 $v \in V$ について $L[v]$ が $v$ から到達可能な頂点を $\kappa(v, \cdot)$ の昇順に並べた列の先頭 $r$ 頂点（$r$ 個未満ならそのすべて）に一致し、すべての $w \in S_v$ に対して $D[v, w] = \delta(v, w)$、さらに $w \in S_v \setminus \{v\}$ に対して $P[v, w], S[v, w]$ が $\pi(v, w)$ における $w$ の predecessor と $v$ の successor に一致しているとする。
+
+このとき、頂点 $s, u, t \in V$ が $\kappa(s, t) = \kappa_s^* < \infty$ かつ $\kappa(u, t) = \kappa_u^* < \infty$ を満たし、$\pi(s, t)$ の最初の辺が $(s, u)$ ならば、第 $r$ 反復の Report 中つねに
+\[
+	s \in C[P[u, t], u]
+\]
+が成り立つ。すなわち、Additional Report において $u$ から $s$ への $t$ の通知は枝刈りされない。
+\end{lemma}
+
+\begin{proof}
+$t$ より距離対が小さい頂点はすでに確定しているため、$t$ への暫定距離対 $D[s, t]$ および $D[u, t]$ は真の距離対と一致し、\texttt{Relax} のタイブレークにより $P, S$ も既に最短経路に整合している。従って Section~\ref{sec:intuition} で述べた通り、$x = P[u, t]$ に対して $x \in S_s$ かつ $S[s, x] = u$ であり、$s \in C[x, u]$ が成り立つ。
+\end{proof}
+
+\begin{lemma}[Correctness of PR\&R]\label{lem:report}
+PR\&R の各反復 $r \in \{1, \ldots, n - 1\}$ において \texttt{Report} は有限ステップで終了し、終了時に各始点 $s \in V$ について $H[s]. \topop = \kappa_s^*$ が成り立つ。また、$r - 1$ 回の反復後（$1 \le r \le n$）に、各始点 $s \in V$ について $L[s]$ は $s$ から到達可能な頂点を $\kappa(s, \cdot)$ の昇順に並べた列の先頭 $r$ 頂点（$r$ 個未満ならそのすべて）に一致し、すべての $v \in S_s$ に対して $D[s, v] = \delta(s, v)$、さらに $v \in S_s \setminus \{s\}$ に対して $P[s, v], S[s, v]$ が $\pi(s, v)$ における $v$ の predecessor と $s$ の successor に一致する。
+\end{lemma}
+
+\begin{proof}
+補題~\ref{lem:rr-correct} と同じ $r \in \{1, \ldots, n\}$ および最短経路 $\pi(s, t) = (p_0, \ldots, p_\ell)$ に沿った逆向きの帰納法で示す。R\&R との差分は次の二点のみである。
+\begin{itemize}
+	\item \textbf{deletable stack における削除：} 既存エントリの削除回数は push 回数に償却でき、$H[s].\topop$ が狭義単調減少する性質も保たれるため、補題~\ref{lem:report-base} はそのまま成り立つ。
+	\item \textbf{Additional Report の枝刈り：} $t \notin S_u$ かつ $H[u].\topop$ が Initial Report の辺 $(p_i, u)$ の処理後に $\kappa_u^*$ へ更新される場合、$u$ が $Q$ から pop されたときに通知先が $C[P[u, t], u]$ に制限されるが、補題~\ref{lem:pruning} より $p_i \in C[P[u, t], u]$ なので $\texttt{Offer}[Q](p_i, t)$ は必ず呼ばれる。
+\end{itemize}
+続く Run では、$\kappa_s^* < \infty$ なる各始点 $s \in V$ について $\kappa(s, t) = \kappa_s^*$ を満たす頂点 $t = H[s].\topop.\vtx$ が確定される。このとき $D[s, t] = \delta(s, t)$ かつ $P[s, t], S[s, t]$ は $\pi(s, t)$ に整合しているため、$r + 1$ についても主張が保たれる。
+\end{proof}
+
+補題~\ref{lem:report} で $r = n$ とすれば、PR\&R の正当性が従う。
+
+\section{Complexity and Models of Computation}\label{sec:complexity}
+
+$\ptr [e]$ の処理を除く Initial Report は 1 反復当たり $O(m)$ 時間であり、全反復で $O(nm)$ 時間である。また、$\ptr [e]$ は $0, \ldots, n$ の間を単調に動くため、その処理は全体で $O(nm)$ 時間かかる。Run では各反復の始点走査に $O(n)$ 時間かかり、さらに各始点に対して各頂点の確定とその出辺の緩和は高々一度しか行われないため、全体の計算量は $O(n(n + m))$ である。データ構造類の初期化には $O(n^2 + m)$ 時間かかる。これらを合わせると、Additional Report を除く時間計算量は $O(n(n + m))$ である。
+
+\begin{lemma}[Additional Report Bound]\label{lem:once}
+全反復を通じて、各組 $(u, e) \in V \times E$ ($e = (x, t)$)に対応する Additional Report のリスト $C[x, u]$ の走査は高々一度である。
+\end{lemma}
+
+\begin{proof}
+仮想的に $H[u]$ はすべての $t \in V$ がキー $\infty$ で挿入された状態で初期化され、popされた要素はキー $-\infty$ を持つとみなす。$H[u]$ は先頭に向かって狭義単調減少するため、\texttt{Offer} による $t$ の pushのたびに $t$ のキーは狭義に減少する。各減少時にその時点の $x = P[u, t]$ で定まる組 $(u, e)$を対応づけると、$(u, e)$ の緩和は高々一度しか起こらず $P[u, t] = x$ に対応するキーは高々一つなので、同じ $(u, e)$ に二度以上対応することはない。さらに、Additional Report で $Q$ から $u$ が取り出されるたびに行われる $C[x, u]$ の走査は前回の取り出し以降のpushに対応するため、各組 $(u, e)$ に対する走査は高々一度である。
+\end{proof}
+
+終了時のリストを $C^*[x, u]$ とする。Section~\ref{sec:intuition} で述べた通り、各 $x$ について $\sum_{u \in V} |C^*[x, u]| \le n - 1$ であるから、補題~\ref{lem:once} より Additional Report の総時間は
+\[
+	O\left(\sum_{e = (x, t) \in E} \sum_{u \in V} (1 + |C^*[x, u]|)\right) = O(nm)
+\]
+となる。従って総時間計算量は $O(n(n + m))$ である。
+
+空間計算量については、$D, P, S, \settled, L$ および $H[s]$ の要素へのポインタ表に $O(n^2)$ 空間を用いる。すべての $C[x, u]$ のヘッダ配列と要素数の合計も $O(n^2)$ である。各 $H[s]$ には各頂点が高々一度しか含まれないため $\sum_{s \in V} |H[s]| \le n^2$ であり、$Q$ の長さは高々 $n$、グラフと $\ptr$ は $O(n + m)$ 空間で保持できる。よって総空間計算量は $O(n^2 + m)$ である。
+
+\subsection{Implementation under the Path-Comparison Model}
+Karger ら~\cite[Definition~6]{kkp} のモデルに従い、辺重みへのアクセスには、二つの経路の重みの大小を返す比較オラクルのみを用いる。
+
+各有限な距離対 $D[s, t]$ を、対応する経路 $\rho$ とその辺数 $\ell$ の組として保持する。経路の表現は再帰的に
+\[
+	\rho ::= (v) \mid (u, v) \mid
+	(\operatorname{ref}(\rho_1), \operatorname{ref}(\rho_2))
+\]
+と定義する。ここで $(v)$ は頂点 $v$ 上の空経路、$(u, v)$ は辺 $(u, v) \in E$ のみからなる経路（辺の ID として保持する）、$\operatorname{ref}$ は対応する経路表現へのポインタであり、最後の形は $\rho_1$ の終点と $\rho_2$ の始点が一致するときに両者を連結した経路 $\rho_1 \circ \rho_2$ を表す。各経路の始点と終点も保持することで、連結 $\rho_1 \circ \rho_2$ を $O(1)$ 時間で構築できる。
+
+\texttt{Relax}$(s, x, t)$ で生成する経路は
+\[
+	\rho = \pi(s, x) \circ(x, t)
+\]
+と書ける。$D[s, x]$ は確定後に変化しないため、参照先の経路は不変である。暫定経路の参照を保持するのは $D$ と $H$ のみであり、$D[s, t]$ や $H[s]$ の各要素が確定済み経路へのポインタと辺 $(x, t)$ の組を直接保持して更新時には上書きし、削除時には破棄する。各経路の構築・コピーは $O(1)$ 時間で行え、時間・空間計算量はともに維持される。
+
+これによって、\texttt{Relax} や \texttt{Offer} で行われる経路の比較をオラクルを通じて全て記述できる。ただし、$\infty$ は経路が存在しないことを表すとし、またタイブレークのために辺数や頂点 ID の辞書順比較は通常通り行える。経路長比較は \texttt{Relax} と \texttt{Offer} でのみ行われるため、上記の解析よりアルゴリズムが行う経路長比較の回数は $O(nm)$ である。
+
+なお、出力には最短経路を構成するpredecessorをそれぞれの頂点について保存するpredecessor matrixを介して行うこととする。多重辺が存在するグラフの場合は、それぞれの辺のidも保存する必要があることに注意する。
+
+\subsection{Negative Weights in the Path-Comparison Model}\label{sec:negative}
+
+Johnson の再重み付け~\cite[Lemma~2]{johnson} を逆向きに適用する。負閉路の存在しないグラフにおいて、$\phi(v) = \min_{z \in V} \dist(v, z)$ とおく。任意の辺 $(u, v) \in E$ に対し $\phi(u) \le w(u, v) + \phi(v)$ が成り立つため、
+\[
+	w'(u, v) = w(u, v) + \phi(v) - \phi(u)
+\]
+は非負であり、各頂点対の最短経路を保存する。ただし、$\phi$ と $w'$ は解析に用いるために明示しており、実際には陽に取得できないことに注意せよ。
+
+\paragraph{ポテンシャルを表す経路。}
+Bellman--Ford 法の動的計画法による定式化~\cite[Section~5]{bellman}\cite[Section~8.7]{erickson} を逆向きに用いる。$\sigma_v^{(i)}$ を $v$ から出発する高々 $i$ 辺の walk のうち重み最小のものとする。次の動的計画法で $\sigma_v^{(i)}\, (i = 0, \ldots, n)$ を求める。負閉路が存在しなければ、$\sigma_v \coloneq \sigma_v^{(n - 1)}$ は $w(\sigma_v) = \phi(v)$ を満たす。
+\[
+	\sigma_v^{(0)} = (v), \qquad
+	\sigma_v^{(i)} = \min_w \left(
+		\{\sigma_v^{(i - 1)}\}
+		\cup
+		\{(v, z) \circ \sigma_z^{(i - 1)} \mid (v, z) \in E\}
+	\right).
+\]
+ここで $\min_w$ は比較オラクルを用いて重み最小の walk を一つ選ぶ演算である。各 $(i, v)$ について、選ばれた walk を前反復の walk へのポインタ、または単一辺と前反復の walk へのポインタの組として保存する。標準的な Bellman--Ford 法と同様の議論により、この前処理は $O(n(n + m))$ 時間、$O(n^2)$ 空間、$O(nm)$ 回の経路長比較で実行できる。また、$G$ が負閉路を持つことと、動的計画法の第 $n$ 反復である walk の重みが真に減少することは同値である。
+
+\paragraph{再重み付け後の経路の比較。}
+同一始点 $s$ を持つ二つの経路 $\rho_1: s \leadsto u$ と $\rho_2: s \leadsto v$ について、標準的な Johnson 法の議論により、
+\begin{equation}\label{eq:reweight}
+\begin{aligned}
+	w'(\rho_1) \le w'(\rho_2)
+	& \iff w(\rho_1) + \phi(u) \le w(\rho_2) + \phi(v)\\
+	& \iff w(\rho_1 \circ \sigma_u) \le w(\rho_2 \circ \sigma_v)
+\end{aligned}
+\end{equation}
+が成り立つ。このとき右辺の二つの経路は、それぞれ二つの経路表現への参照を組にすることで $O(1)$ 時間で構築できる\footnote{連結後に頂点が重複する場合も、Karger ら~\cite[Definition~7 and Fact~4.2]{kkp} の許容する walk である。}。ただし、辺数によるタイブレークには連結前の辺数を用いて比較する。
+
+PR\&R の経路長比較はすべて同一始点の経路間で行われるため、この比較を用いて非負重みの場合と同じアルゴリズムを実行できる。負閉路検出前には自己ループを削除せず、検出後は Section~\ref{sec:overview} の前処理を適用する。前処理を含めた時間は $O(n(n + m))$、空間は $O(n^2 + m)$、経路長比較の回数は $O(nm)$ である。以上で定理~\ref{thm:main} が従う。
+
+\begin{corollary}\label{cor:negative}
+任意の実数重みを持つ有向グラフに対して、比較・加算モデル下で負閉路が存在すればそれを検出し、そうでなければ APSP を解く決定的 $O(n(n + m))$ 時間・$O(n^2 + m)$ 空間のアルゴリズムが存在する。
+\end{corollary}
+
+\begin{proof}
+上記のアルゴリズムで各経路の元の重みも保持し、再重み付け後の比較~\eqref{eq:reweight} を加算と比較のみで直接評価すればよい。元の経路の重みを距離行列として出力する。
+\end{proof}
+
+\section{Variations}\label{sec:discussion}
+
+本節では、非負実数重みの有向グラフ（例えば Section~\ref{sec:negative} の前処理後、比較・加算モデル下）に対する PR\&R の変種として、近傍 $k$ 頂点探索、最悪計算量を保つブロック化、および必要な候補だけを緩和する変種を述べる。
+
+\subsection{PR\&R による近傍 \texorpdfstring{$k$}{k} 頂点探索}\label{sec:prr-topk-extension}
+
+各始点自身を含む最初の $k$ 頂点を求めるため、PR\&R を最初の $k - 1$ 反復で打ち切る。$S_s^{(k)}$ を打ち切り時点で始点 $s$ から確定した頂点集合とし、$\deg^+(x)$を頂点$x$の出次数とする。ここで、
+\[
+	M_k = \sum_{s \in V} \sum_{x \in S_s^{(k)}} \deg^+(x)
+\]
+と定める。
+
+\begin{lemma}\label{lem:prr-topk-work}
+PR\&R の最初の $k - 1$ 反復に要する時間は、配列の初期化を除き $O(k(n + m) + M_k)$ である。特に最大出次数が定数なら、最大入次数にかかわらず $O(nk)$ 時間である。
+\end{lemma}
+\begin{proof}
+各辺のポインタは高々 $k$ 回進むので Initial Report は $O(km)$ 時間である。出辺緩和の総数は $M_k$ であり、$H, Q$ の操作数も $O(M_k)$ で抑えられる。打ち切り時点のリストを $C^{(k)}[x, u]$ とすると、補題~\ref{lem:once} より Additional Report の総費用は
+\[
+	O\left(M_k + \sum_{(x, t) \in E} \sum_{u \in V} |C^{(k)}[x, u]|\right) = O(M_k)
+\]
+である（各確定対 $(s, x)$ が高々一つの $C^{(k)}[x, u]$ に寄与するため）。始点の走査と出力の費用 $O(nk)$ を加えればよい。
+\end{proof}
+
+残る課題はデータ構造の $O(n^2)$ の初期化コストを避けることである。そのために、$D, P, S, \settled, C$\footnote{$C[x, u]$ は $u$ の行にキー $x$ として持つ。}および各 $H[s]$ のノードポインタ配列を、未登録キーの参照時に挿入を行わない各行の辞書で置き換える。最大出次数を $\Delta$ とすると、各辞書に格納される要素数は高々 $O(k\Delta)$ 個である。よって、以下の 3 つの実装が得られる。
+\begin{itemize}
+	\item \textbf{$O(1)$ 時間のメモリ確保と空間計算量 $O(n^2)$：}
+	各行の辞書を Sparse Set~\cite{briggs-torczon} で実装する。未初期化メモリを $O(1)$ 時間で確保できる仮定の下、決定的 $O(k(n + m) + M_k)$ 時間（最大出次数が定数なら $O(nk)$ 時間）・$O(n^2)$ 空間で実行できる。
+
+	\item \textbf{word-RAM モデルおよび $k\Delta = (\log n)^{O(1)}$：}
+	頂点 ID、添字、および辞書キーに対して word-RAM 演算（語長 $\Theta(\log n)$）を用い、各行の辞書を P\v{a}tra\c{s}cu と Thorup~\cite{patrascu-thorup} の動的整数辞書で実装する。各辞書は $O(k\Delta)$ 空間で参照と更新を決定的 $O(1)$ 時間で行えるため、決定的 $O(k(n + m) + M_k)$ 時間・$O(m + nk + M_k)$ 空間（最大出次数が定数なら $O(nk)$ 時間・空間）で実行できる。
+
+	\item \textbf{Randomized hashing：}
+	期待 $O(1)$ 時間の参照・更新が可能なハッシュテーブルで各行の辞書を実装する。これにより、期待 $O(k(n + m) + M_k)$ 時間・最悪 $O(m + nk + M_k)$ 空間（最大出次数が定数なら期待 $O(nk)$ 時間・最悪 $O(nk)$ 空間）で実行できる。
+\end{itemize}
+
+\subsection{最悪計算量を保つブロック化}\label{sec:prr-certified-blocking}
+
+基本的な PR\&R は各反復で始点ごとに 1 頂点しか確定しない。しかし、隣接する始点の確定リスト $L$ だけから次に確定すべき頂点を求められる場合には、Report を行うことなく探索を続けられる。そこで、各始点について可能な限り連続して頂点を確定するように PR\&R を変更する。始点 $s$ から到達可能な全頂点が確定したことが判明したら、$s$ を完了とマークする。
+
+\textbf{Run Phase.}
+始点 $s$ の各出辺 $e = (s, u)$ について、$\ptr[e]$ を進め、$L[u] \setminus S_s$ の最初の頂点 $v$ を探す。次の 3 つの場合に分ける。
+\begin{itemize}
+	\item \textbf{Found:} そのような頂点 $v$ が存在する。
+	\item \textbf{Done:} そのような頂点は存在せず、$u$ は完了している。
+	\item \textbf{NotFound:} そのような頂点は存在せず、$u$ は未完了である。
+\end{itemize}
+NotFound の出辺がなければ、Found の頂点 $v$ のうち $(D[s, v], v)$ が最小のものを \texttt{Settle} する。全出辺が Done であれば $s$ を完了とする。各未完了の始点について順に、NotFound の出辺が現れるか完了するまでこの処理を繰り返す。
+
+\textbf{Report Phase.}
+Run Phase の後に未完了の始点が残っていれば、
+\[
+	r = \min_{s\text{ : 未完了}} |L[s]|, \qquad
+	A = \{s \mid s\text{ は未完了かつ } |L[s]| = r\}
+\]
+とする。$A$ に限定して PR\&R の Report を行う。すなわち、Initial Report では $A$ に属する始点の出辺のみを走査し、Additional Report では $C[x, u] \cap A$ に対してのみ \texttt{Offer} を行う。Report の終了後、各 $s \in A$ について $H[s]$ の先頭頂点を \texttt{Settle} する。$H[s]$ が空であれば $s$ を完了とする。
+
+以上の Run Phase と Report Phase を、全始点が完了するまで繰り返す。
+
+\textbf{正当性。}
+始点 $s$ の次に確定すべき頂点を $t$ とし、$\pi(s, t)$ の最初の辺を $(s, u)$ とする。補題~\ref{lem:path-prop} の証明と同様に、$u$ から $t$ より先に確定する頂点はすべて $S_s$ に属する。
+
+Run Phase で NotFound の出辺がない時、$t \in S_u$より最小の候補は $t$ となる。$t$ の最短経路の predecessor はすでに $s$ から確定しているため、$D[s, t], P[s, t], S[s, t]$ は整合している。すなわちFoundの中から最小の頂点は確定できる。全出辺が Done ならば未確定の到達可能頂点は存在しない。
+
+Report Phase では、$s \in A$ とし、$\pi(s, t)$ 上の頂点 $v$ で $t \notin S_v$ なるものを考える。このとき $S_v \subseteq S_s$ であり、$v$ は未完了なので $|S_v| \ge r = |S_s|$ である。よって $S_v = S_s$ かつ $v \in A$ となる。従って、$t$ の確定に必要な Additional Report は $A$ 内で完結し、補題~\ref{lem:pruning} および補題~\ref{lem:report} と同じ議論により正当性が示される。
+
+\textbf{計算量。}
+頂点の確定順を並び替えているだけなので、Lemma~\ref{lem:once}は同様に成り立つ。そのため、Section~\ref{sec:complexity}と同様の議論により、$O(nm)$時間$O(n^2 + m)$空間である。
+
+\subsection{必要な候補だけを緩和する変種}\label{sec:deferred-prr}
+
+PR\&R では \texttt{Settle}$(s, x)$ のたびに $x$ の全出辺を緩和する。しかし、次に確定する頂点 $t$ の最短経路の最後の辺 $(x, t)$ が Report によって分かるのであれば、その辺の緩和だけで十分である。そこで、\texttt{Settle} での緩和を Report まで遅延させ、通知された辺だけを緩和する。
+
+距離対が等しいpredecessorのID番号が改善された時のタイブレークのため、$H[s]$ のキーを挿入時点の $(D[s, t], t, P[s, t])$ とする。また、Initial Report の各出辺 $e$ に対して、最後に緩和した辺を記録するキャッシュ $\texttt{cache}[e]$ を持つ\footnote{初期値は \texttt{nil}}。
+
+Algorithm~\ref{alg:prr-main} に対する変更は以下の通りである。
+\begin{itemize}
+	\item \texttt{Settle} では出辺の緩和を行わない。
+	\item \texttt{Offer} で扱うキーにpredecessorを含める。
+	\item Initial Report で辺 $e = (s, u)$ から候補頂点 $t$ を得たとき、\texttt{Offer}に代わって $t = u$ ならば $\texttt{Try}[Q](s, s, u, e)$ を、それ以外ならば $\texttt{Try}[Q](s, P[u, t], t, e)$ を呼ぶ。
+	\item Additional Report では、$x = P[u, t]$ として各 $s \in C[x, u]$ に対し $\texttt{Try}[Q](s, x, t, \texttt{nil})$ を呼ぶ。
+\end{itemize}
+
+\texttt{Try} は、通知された辺 $(x, t)$ を緩和できる場合に限り緩和を行い、その結果を \texttt{Offer} する（Algorithm~\ref{alg:prr-try}）。第 4 引数 $e$ は Initial Report で通知に用いた辺であり、Additional Report ではキャッシュを参照しない。
+
+\begin{algorithm}[H]
+\caption{通知された辺の緩和}
+\label{alg:prr-try}
+\begin{lstlisting}
+Try[Q](s, x, t, e):
+	if not settled[s, x] or settled[s, t]: return
+	if e == nil or cache[e] != (x, t):
+		Relax(s, x, t)
+		if e != nil:
+			cache[e] = (x, t)
+	Offer[Q](s, t)
+\end{lstlisting}
+\end{algorithm}
+
+$x$ の確定後は $D[s, x]$ が変化しないため、同じ辺の緩和を繰り返しても $D, P, S$ は改善されない。従って、キャッシュが一致するときは緩和を省略する。距離の更新の有無にかかわらず \texttt{Offer} を行う。
+
+\textbf{正当性。}
+$s$ の次に確定すべき頂点を $t$ とする。$\pi(s, t)$ の最後の辺 $(x, t)$ が通知されたとき、$x \in S_s$ かつ $t \notin S_s$ なので、\texttt{Try} はこの辺を緩和する（キャッシュが一致する場合には緩和済みである）。従って、必要な緩和は枝刈りされず、補題~\ref{lem:report} と同じ逆向き帰納法により正当性が従う。
+
+\textbf{計算量。}
+\texttt{Try} は $O(1)$ 時間であり、同じ始点・辺の組から生成されるキーは不変なので、補題~\ref{lem:once} の一回性も保たれる。従って、時間計算量は $O(n(n + m))$、空間計算量は $O(n^2 + m)$ のままである。
+
+\textbf{ブロック化との併用。}
+ブロック化に対しても本節の変更を適用できる。Run Phase で得た候補についても、キーの比較前に Initial Report と同様の規則で辺を緩和すればよい。正当性および計算量は前述と同様の議論で示される。
+
+\section{比較・加算回数}\label{sec:prr-operation-counts}
+
+ハードウェアに依存せずに R\&R および PR\&R algorithm を評価し、中規模のグラフサイズでもすでに Dijkstra 法より少ない実数の比較・加算回数で動作することを示すため、本節では各アルゴリズムの演算回数を定量的に比較する。\footnote{実験に用いたベンチマークコードは \url{https://github.com/Vi24E/Pruned-Report-and-Run} で公開している。}
+
+テストには、$n$ 頂点・平均出次数 $\rho$（$m = \rho n$ 辺）のランダム単純有向グラフ $G(n, m)$ を用いる。これは、自己ループを除く全 $n(n - 1)$ 本の有向辺から相異なる $m$ 本を非復元一様ランダムに抽出して生成した。各辺の重みは $\{1, 2, \ldots, 10^9\}$ から独立一様に選び $2^{20}$ で割った値とした。各 $(n, \rho)$ について異なる乱数シードで 16 回試行し、演算回数の平均を取った。
+
+計測対象は有限な実数距離同士の基本比較回数と、距離に辺重みを足す実数加算回数のみとし、頂点 ID や辺数の比較、無限大との比較などその他の演算は含めない。比較対象として、添字付き二分ヒープを用いた Dijkstra 法（Dijkstra）、R\&R、PR\&R、Section~\ref{sec:prr-certified-blocking} のブロック化 PR\&R（Blocking）、Section~\ref{sec:deferred-prr} の緩和制限付き PR\&R（Limited）、および両手法を組み合わせた方式（Block+Lim）を比べる。表~\ref{tab:ops-cmp} および表~\ref{tab:ops-add} に、各 $(n, \rho)$ に対する $n^2$ あたりの平均比較回数・平均加算回数を示す。
+
+すべての測定条件で6方式の出力は完全に一致した。PR\&R はすべての条件で R\&R より少ない比較回数を達成し、$\rho \le 4$ の全条件および $\rho = 8, n \ge 2048$ で Dijkstra 法を下回っている。理論上の計算量通り、Dijkstra法では$n$が大きくなるにつれて表の値が増加しているが、 R\&R群では一定である。ブロック化（Blocking）は加算回数を変えずに比較回数を削減しており、緩和制限（Limited）は $\rho = 1.5, 2$ では加算回数が増える場合があるものの、$\rho = 4, 8$ では比較・加算回数ともに PR\&R を下回る。さらに両手法を組み合わせた Block+Lim はすべての測定条件で比較・加算回数ともに最小となり、たとえば $n = 4096, \rho = 8$ では PR\&R に比べて比較回数を約 $41\%$、加算回数を約 $74\%$ 削減した。
+
+\begin{table}[H]
+\centering
+\caption{ランダム有向グラフ $G(n, \rho n)$ における $n^2$ あたりの平均有限実数比較回数。}\label{tab:ops-cmp}
+\begin{tabular}{rrcccccc}
+\toprule
+$n$ & $\rho$ & Dijkstra & R\&R & PR\&R & Blocking & Limited & Block+Lim \\
+\midrule
+1024 & 1.5 & 3.343 & 0.901 & 0.849 & 0.314 & 1.218 & 0.296 \\
+	 & 2   & 7.954 & 2.685 & 2.428 & 1.313 & 2.929 & 1.130 \\
+	 & 4   & 16.178 & 10.684 & 9.200 & 6.864 & 8.618 & 5.245 \\
+	 & 8   & 20.702 & 25.325 & 21.182 & 18.097 & 17.294 & 13.092 \\
+\midrule
+2048 & 1.5 & 4.099 & 0.944 & 0.891 & 0.327 & 1.273 & 0.301 \\
+	 & 2   & 9.212 & 2.685 & 2.439 & 1.281 & 2.935 & 1.082 \\
+	 & 4   & 18.080 & 10.699 & 9.223 & 6.697 & 8.611 & 5.037 \\
+	 & 8   & 22.722 & 25.349 & 21.197 & 17.702 & 17.233 & 12.621 \\
+\midrule
+4096 & 1.5 & 4.637 & 0.921 & 0.874 & 0.317 & 1.252 & 0.287 \\
+	 & 2   & 10.568 & 2.732 & 2.481 & 1.324 & 2.991 & 1.116 \\
+	 & 4   & 19.981 & 10.702 & 9.223 & 6.737 & 8.621 & 5.075 \\
+	 & 8   & 24.755 & 25.434 & 21.252 & 17.607 & 17.236 & 12.460 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{ランダム有向グラフ $G(n, \rho n)$ における $n^2$ あたりの平均実数加算回数。}\label{tab:ops-add}
+\begin{tabular}{rrcccccc}
+\toprule
+$n$ & $\rho$ & Dijkstra & R\&R & PR\&R & Blocking & Limited & Block+Lim \\
+\midrule
+1024 & 1.5 & 0.356 & 0.356 & 0.356 & 0.356 & 0.537 & 0.343 \\
+	 & 2   & 0.755 & 0.755 & 0.755 & 0.755 & 0.987 & 0.643 \\
+	 & 4   & 1.966 & 1.966 & 1.966 & 1.966 & 1.546 & 1.005 \\
+	 & 8   & 3.991 & 3.991 & 3.991 & 3.991 & 1.697 & 1.105 \\
+\midrule
+2048 & 1.5 & 0.365 & 0.365 & 0.365 & 0.365 & 0.552 & 0.348 \\
+	 & 2   & 0.758 & 0.758 & 0.758 & 0.758 & 0.987 & 0.637 \\
+	 & 4   & 1.968 & 1.968 & 1.968 & 1.968 & 1.532 & 0.984 \\
+	 & 8   & 3.989 & 3.989 & 3.989 & 3.989 & 1.654 & 1.056 \\
+\midrule
+4096 & 1.5 & 0.357 & 0.357 & 0.357 & 0.357 & 0.544 & 0.339 \\
+	 & 2   & 0.766 & 0.766 & 0.766 & 0.766 & 1.002 & 0.641 \\
+	 & 4   & 1.958 & 1.958 & 1.958 & 1.958 & 1.529 & 0.974 \\
+	 & 8   & 4.002 & 4.002 & 4.002 & 4.002 & 1.638 & 1.031 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{AI Disclosure}
+主結果は著者らが得たものであり、初期のアルゴリズム設計および一部の補題の構成において OpenAI の GPT Astra および ChatGPT Sol 6 の支援を受けた。原稿は主に著者らが執筆し、Google の Gemini Neon の編集支援を受けた。
+
+\paragraph{Note.}
+本論文は、旧プレプリント（arXiv:2612.03886）を置き換える（replace する）ものである。
+
+\begin{thebibliography}{99}
+
+\bibitem{alman-williams2026}
+Josh Alman and Virginia Vassilevska Williams.
+\newblock Truly subquadratic 3SUM and truly subcubic APSP via triangles in sparse lopsided graphs.
+\newblock \emph{arXiv:2610.06783}, 2026.
+\newblock \url{https://arxiv.org/abs/2610.06783}.
+
+\bibitem{bellman}
+Richard Bellman.
+\newblock On a routing problem.
+\newblock \emph{Quarterly of Applied Mathematics}, 16(1):87--90, 1958.
+\newblock \url{https://doi.org/10.1090/qam/102435}.
+
+\bibitem{briggs-torczon}
+Preston Briggs and Linda Torczon.
+\newblock An efficient representation for sparse sets.
+\newblock \emph{ACM Letters on Programming Languages and Systems}, 2(1--4):59--69, 1993.
+\newblock \url{https://doi.org/10.1145/176454.176484}.
+
+\bibitem{brodnik-grgurovic}
+Andrej Brodnik and Marko Grgurovi\v{c}.
+\newblock Solving all-pairs shortest path by single-source computations: Theory and practice.
+\newblock \emph{Discrete Applied Mathematics}, 231:119--130, 2017.
+\newblock \url{https://doi.org/10.1016/j.dam.2017.03.008}.
+
+\bibitem{dijkstra}
+Edsger W. Dijkstra.
+\newblock A note on two problems in connexion with graphs.
+\newblock \emph{Numerische Mathematik}, 1:269--271, 1959.
+
+\bibitem{erickson}
+Jeff Erickson.
+\newblock \emph{Algorithms}.
+\newblock 2019.
+\newblock \url{https://jeffe.cs.illinois.edu/teaching/algorithms/}.
+
+\bibitem{floyd1962}
+Robert W. Floyd.
+\newblock Algorithm 97: Shortest path.
+\newblock \emph{Communications of the ACM}, 5(6):345, 1962.
+\newblock \url{https://doi.org/10.1145/367766.368168}.
+
+\bibitem{fibonacci}
+Michael L. Fredman and Robert E. Tarjan.
+\newblock Fibonacci heaps and their uses in improved network optimization algorithms.
+\newblock \emph{Journal of the ACM}, 34(3):596--615, 1987.
+\newblock \url{https://doi.org/10.1145/28869.28874}.
+
+\bibitem{johnson}
+Donald B. Johnson.
+\newblock Efficient algorithms for shortest paths in sparse networks.
+\newblock \emph{Journal of the ACM}, 24(1):1--13, 1977.
+
+\bibitem{kkp}
+David R. Karger, Daphne Koller, and Steven J. Phillips.
+\newblock Finding the hidden path: Time bounds for all-pairs shortest paths.
+\newblock \emph{SIAM Journal on Computing}, 22(6):1199--1217, 1993.
+\newblock \url{https://doi.org/10.1137/0222071}.
+
+\bibitem{orlin-vegh}
+James B. Orlin and L\'aszl\'o A. V\'egh.
+\newblock Directed shortest paths via approximate cost balancing.
+\newblock \emph{SODA}, pp.~235--254, 2021; \emph{Journal of the ACM}, 2023.
+\newblock \url{https://doi.org/10.1145/3565019}.
+
+\bibitem{patrascu-thorup}
+Mihai P\v{a}tra\c{s}cu and Mikkel Thorup.
+\newblock Dynamic integer sets with optimal rank, select, and predecessor search.
+\newblock \emph{FOCS}, pp.~166--175, 2014.
+\newblock \url{https://arxiv.org/abs/1408.3045}.
+
+\bibitem{pettie2002}
+Seth Pettie.
+\newblock On the comparison-addition complexity of all-pairs shortest paths.
+\newblock \emph{ISAAC}, LNCS 2518, pp.~32--43, 2002.
+
+\bibitem{pettie2004}
+Seth Pettie.
+\newblock A new approach to all-pairs shortest paths on real-weighted graphs.
+\newblock \emph{Theoretical Computer Science}, 312(1):47--74, 2004.
+
+\bibitem{pettie-ramachandran2005}
+Seth Pettie and Vijaya Ramachandran.
+\newblock A shortest path algorithm for real-weighted undirected graphs.
+\newblock \emph{SIAM Journal on Computing}, 34(6):1398--1431, 2005.
+\newblock \url{https://doi.org/10.1137/S0097539702419650}.
+
+\bibitem{warshall1962}
+Stephen Warshall.
+\newblock A theorem on Boolean matrices.
+\newblock \emph{Journal of the ACM}, 9(1):11--12, 1962.
+\newblock \url{https://doi.org/10.1145/321105.321107}.
+
+\end{thebibliography}
+
+\appendix
+\section{Complexity of R\&R on Constant-Degree Graphs}\label{app:rr-complexity}
+
+本付録では、最大入次数と最大出次数がともに定数である有向グラフにおける Section~\ref{sec:rr} の基本 R\&R algorithm の計算量を示す。
+
+\begin{lemma}\label{lem:work}
+最大入次数と最大出次数がともに定数であるとき、任意の整数 $1 \le k \le n$ に対し、Section~\ref{sec:rr} の \texttt{R\&R} における始点自身の確定と最初の $k - 1$ 反復に要する時間は、$D$ と $\settled$ の初期化を除き $O(nk)$ である。この実行中、各始点が $D$ と $\settled$ で書き換える要素は $O(k)$ 個であり、$D$ と $\settled$ 以外の補助空間は $O(nk)$ である。
+\end{lemma}
+
+\begin{proof}
+全始点での \texttt{Settle} の呼び出し回数は $O(nk)$ 回であり、定数出次数の仮定より各呼び出しでの $D$ の更新は $O(1)$ 個である。\texttt{Offer} で一度 $H[s]$ に push された $(D[s, v], v)$ は、$D[s, v]$ が変化するまで再び push されないため、スタック $H[s]$ 全体への push および pop は合計 $O(nk)$ 回である。
+
+Initial Report では各反復で全辺 $m = O(n)$ 本を走査し、各 $\ptr[e]$ は高々 $k$ 回しか進まないため、Initial Report の総時間は $O(mk) = O(nk)$ である。また、$Q$ へ push される回数の総和は $H$ への push 回数に等しく $O(nk)$ 回であり、頂点の入次数が定数なので、Additional Report の総時間も $O(nk)$ である。
+
+各始点について距離対の更新と確定はそれぞれ $O(k)$ 回なので、$D$ と $\settled$ の自身の行で書き換える要素は $O(k)$ 個である。また、$L$、$H$、$Q$ への挿入回数は全体で $O(nk)$、その他のデータ構造は空間 $O(n + m) = O(n)$ なので、補助空間は $O(nk)$ である。
+\end{proof}
+
+補題~\ref{lem:work} で $k = n$ とすれば、行列の初期化と出力も含めて、定数次数グラフにおける \texttt{R\&R} の時間・空間計算量はともに $O(n^2)$ である。適切な次数削減とJohnson法の適用により、任意のグラフは$O(n + m)$頂点の非負重み定数次数グラフに帰着されるため、一般のグラフでは時間・空間計算量はともに$O((n + m)^2)$である。
+
+\end{document}

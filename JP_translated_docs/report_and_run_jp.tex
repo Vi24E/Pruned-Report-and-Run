@@ -1,0 +1,444 @@
+\documentclass[a4paper,11pt]{ltjsarticle}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[left=20mm,right=20mm,top=20mm,bottom=22mm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{enumitem,booktabs,array,float}
+\usepackage{fancyvrb}
+\usepackage[hidelinks]{hyperref}
+\urlstyle{same}
+\setlength{\parindent}{1.5em}
+\setlength{\parskip}{0.35\baselineskip}
+\setlength{\emergencystretch}{3em}
+\setlist{itemsep=2pt,topsep=4pt}
+\theoremstyle{definition}
+\newtheorem{theorem}{定理}
+\newtheorem{lemma}[theorem]{補題}
+\newtheorem{corollary}[theorem]{系}
+\renewcommand{\proofname}{証明}
+\renewcommand{\qedsymbol}{\ensuremath{\blacksquare}}
+\DeclareMathOperator{\dist}{dist}
+\DeclareMathOperator{\hop}{hop}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\DefineVerbatimEnvironment{pseudocode}{Verbatim}{fontsize=\footnotesize,
+  numbers=left,numbersep=6pt,baselinestretch=0.90,samepage=true,
+  obeytabs=true,tabsize=4}
+
+\title{Report-and-Run: A Simple Optimal Algorithm for All-Pairs Shortest Paths in Sparse Graphs}
+\author{Ken-ichi Kawarabayashi \and Yu Kohara}
+\date{2026年12月2日}
+
+\begin{document}
+\raggedbottom
+\maketitle
+
+\begin{abstract}
+任意の実数重みを持つ$n$頂点$O(n)$辺の疎な有向グラフについて、比較加算モデル下で、負閉路が存在すればそれを検出し、そうでなければAll-Pairs Shortest Paths (APSP)を決定的$O(n^2)$時間で計算するシンプルなアルゴリズムであるReport-and-Run algorithm（R\&R algorithm）を与える。これは出力のサイズによる下限$\Omega(n^2)$を達成し、比較加算モデル下での疎なAPSPに対する初めてのoptimalなアルゴリズムである。
+
+また、R\&R algorithmのいくつかの変種も紹介する。まず、非負実数重みを持ち最大入出次数が定数である有向グラフの下、それぞれの頂点から$k$個の近傍頂点を計算する方法について論じる。未初期化配列を定数時間で確保できる仮定の下、初期化を遅延評価する配列を用いて空間計算量$O(n^2)$を許容すれば決定的$O(nk)$時間、ランダム化ハッシュテーブルを用いれば期待$O(nk)$時間・最悪$O(nk)$空間のアルゴリズムが得られる。次に、ブロック化および辺キャッシュのヒューリスティクスを導入し、疎なランダムグラフ上でDijkstra法と比べて比較回数・加算回数ともに大幅に削減できることを示す。
+\end{abstract}
+
+\section{はじめに}
+$G = (V, E, w)$を$n = |V|$頂点、$m = |E|$辺、辺重み関数$w : E \to \mathbb{R}$を持つ有向グラフとする。$G$に負閉路が存在しないとき、全点対最短路問題(APSP)とは、全ての順序対$(u, v) \in V^2$について最短経路長（$u$から$v$へ到達不能な場合は$\infty$）を求める問題である。APSPは、$|V^2| = n^2$の距離を出力する必要があるため、下限として$\Omega(n^2)$が与えられる。この論文では$m = O(n)$の疎なグラフの入力において、負閉路を検出するかこの距離行列を返す$\Theta(n^2)$のOptimalなアルゴリズムであるReport-and-Run algorithm（R\&R algorithm）を与える。
+
+\subsection{Related Work}
+APSPの古典的な結果として、Floyd--Warshall Algorithm~\cite{floyd1962,warshall1962}による$O(n^3)$アルゴリズムが知られている。また、非負実数重みのグラフにおいて、Fibonacci Heap~\cite{fredman1987}を用いたDijkstra法~\cite{dijkstra}を各頂点から用いると$O(mn + n^2 \log n)$のアルゴリズムが得られ、Pettie~\cite{pettie2004}はこれを比較・加算モデル下で$O(mn + n^2 \log \log n)$に改善した。比較・加算計算量（全体の実行時間ではなく、比較と加算の回数のみを数える場合）に関しては、Pettie~\cite{pettie2002}が一般の有向グラフに対して$O(mn \log \alpha(m, n))$の上界を示している。\footnote{$\alpha$は逆Ackermann関数を表す。}
+
+別のモデルにおいて、非負整数重みでword-RAMモデル下では、Orlin と V\'egh~\cite{orlin-vegh}が$O(nm)$の結果を与えている。また、無向グラフにおいてPettie--Ramachandran~\cite{pettie-ramachandran2005}は$O(mn \log \alpha(m, n))$時間のアルゴリズムを与えており、この論文は疎な無向グラフの結果も改善する。密グラフにおいて、長らくword-RAMモデル下の多項式有界整数重み付き有向グラフで任意の定数$\varepsilon > 0$に対して$O(n^{3 - \varepsilon})$時間のアルゴリズムは存在しないというAPSP予想が存在したが、これはAlman and Vassilevska Williams~\cite{alman-williams2026}によって決定的$O(n^{2.9995})$時間アルゴリズム（および既知の帰着による実数重み版APSP予想の否定）が与えられ、予想は偽であると判明した。
+
+我々の手法に発想が最も近いのはBrodnikとGrgurovi\v{c}~\cite{brodnik-grgurovic}の研究である（Kargerら~\cite{karger1993}のように始点間で最短路情報を共有するアイデアに基づく）。彼らの手法も同様に、各始点ごとのソート済み確定リスト、辺ポインタ、およびラウンドごとの確定（各ラウンドで全始点の確定リスト長を同じだけ進める）を管理する。しかし、同じリスト位置にある候補間の依存関係を補助的な単一始点最短路計算で解決しているため、一般の疎なグラフに対して$O(n^2)$時間は達成しない。我々の主要な貢献は、この補助計算を暫定距離の更新に対して償却されたStackベースの候補伝播に置き換え、疎なグラフ上で決定的$O(n^2)$時間を達成した点にある。
+
+\textbf{計算モデル。}
+本論文全体を通じて（Section~\ref{sec:topk}で別途断る場合を除き）、比較・加算モデルを仮定する。すなわち、辺重みと暫定距離は厳密な実数であり、それぞれ$O(1)$時間の比較と加算のみで操作する。\footnote{Section~\ref{sec:generalize}の再重み付けでは減算も用いるが、単純な移項によって加算に置き換えられる。}頂点ID、ホップ数、配列の添字、およびメモリアクセスについては標準的な単位コストの演算を許す。また、時間計算量の上界は実数の比較・加算回数だけでなく、すべての基本演算を数えるものとする。
+
+\begin{theorem}\label{thm:main}
+実数重みを持つ有向グラフに対して、負閉路が存在すればそれを検出し、そうでなければAPSPを解く比較加算モデル下の決定的$O((n + m)^2)$のアルゴリズムが存在する。
+
+特に疎なグラフ、$m = O(n)$の時、これはOptimalなアルゴリズムであり、$O(n^2)$時間アルゴリズムである。
+\end{theorem}
+
+\subsection{Intuition}
+通常のDijkstra法では、始点ごとにPriority Queueを用いて次に確定する頂点を選ぶ必要がある。しかし、APSPでは全ての始点をラウンドごとに処理し、確定した頂点の情報を別の頂点と共有することができる。R\&R algorithmでは、頂点IDの通知とStackによる候補管理（``Report''）および距離の確定と辺の緩和（``Run''）によってこれを実現し、Priority Queueを使わずに疎なグラフにおける$O(n^2)$アルゴリズムを作成できる。
+
+\section{R\&R algorithm}\label{sec:algorithm}
+まず、非負実数重みを持ち、最大入次数と最大出次数がともに定数である有向グラフを仮定する。この仮定が入力の一般性を失わないことは、Section~\ref{sec:generalize}で述べる。
+
+各頂点には$0, \ldots, n - 1$の相異なる頂点IDを割り当て、配列の添字およびタイブレークに用いる。始点$s$から到達可能な頂点$v$に対し、$\dist(s, v)$を$s$から$v$への最短経路長、$\hop(s, v)$を最短路のうち最小の辺数として、
+\[
+  \delta(s, v) = (\dist(s, v), \hop(s, v)), \qquad \kappa(s, v) = (\delta(s, v), v)
+\]
+と定める。距離対およびキーは、固定された頂点IDの順序を用いてそれぞれ辞書順で比較することとする。距離対の加算は成分ごとに行い、$(d, \ell) + (d', \ell') \coloneq (d + d', \ell + \ell')$とする。辺$e$を辿ると$(w(e), 1)$が加算される。辺重みは非負なので、重み$0$の辺を使用した場合でも辺を追加すると距離対は辞書順で狭義単調増加する。なお、到達不能な頂点$v$については$\delta(s, v) = \kappa(s, v) = \infty$とする。ここで$\infty$は任意の有限な距離対・キーより大きいものとし、$(\infty, v) = \infty$、$\infty + (w, 1) = \infty$とする（また、$D[s, v] = \infty$の距離成分は$\infty$とする）。
+
+R\&R algorithmの各変数は次を意味する。
+\begin{itemize}
+  \item $D[s, v]$：$s$から$v$への暫定的な距離対
+  \item $\mathrm{settled}[s, v]$：$s$から$v$の距離が確定しているかのフラグ
+  \item $L[s]$：$s$からの距離が確定した頂点の、$\kappa(s, \cdot)$の昇順でのリスト
+  \item $H[s]$：候補キー$(D[s, v], v)$のスタック。\footnote{$H[s]$内のkeyは底から頂上に向かって狭義単調減少するため、topが最小のkeyを持つ。}
+  \item $\mathrm{ptr}[e]$：辺$e = (s, u)$に対応する、走査していない$L[u]$上の最小の添字。
+\end{itemize}
+$H[s]$の各要素はpush時点のキーを保存し、空のスタックの\texttt{top()}は$\infty$とする。添字は0-indexとし、有限なキー$a = ((d, \ell), v)$に対して$a.\texttt{vertex}$は$v$を表す。手続き\texttt{Settle}と\texttt{Offer}は入力グラフおよび\texttt{R\&R}が初期化する配列・リスト・スタックを共有状態として参照し、$Q$は参照渡しとする。
+
+まず各$s \in V$について$D[s, s] = (0, 0)$は明らかなので、自分自身を確定する。その後、$n - 1$回次の処理を繰り返す:
+\begin{enumerate}
+	\item 全ての頂点が入っているスタック$Q$\footnote{取り出す順序は何でも良い}を初期化し、$Q$が空になるまでtopの要素$u$をpopして、各入辺$e = (s, u)$を次のように処理する:
+		\begin{enumerate}
+			\item $L[u]$に存在して$s$からの距離が未確定な最初の頂点$v$を探す。
+			\item もし見つかったら$\texttt{Offer}[Q](s, v)$を呼ぶ。
+			\item 見つけられなかったら、$H[u]$が空でないときに限り、$\texttt{Offer}[Q](s, H[u].\texttt{top().vertex})$を呼ぶ。
+		\end{enumerate}
+		（いずれの場合も、\texttt{Offer}は$H[s].\texttt{top()}$が改善されたときに$s$を$Q$にpushする。）
+	\item $H[s]$が空でない各$s \in V$について、$H[s].\texttt{top().vertex}$（未確定の頂点のうちキー最小）を確定する。
+\end{enumerate}
+
+\subsection{Pseudocode}
+\begin{pseudocode}
+Settle(s, v): // sからvの距離を確定し、(確定済みの)H[s]を取り除く
+	settled[s, v] = true
+	L[s].append(v)
+	for each edge e = (v, u):
+		D[s, u] = min(D[s, u], D[s, v] + (w(e), 1))
+	while H[s] is nonempty and settled[s, H[s].top().vertex]:
+		H[s].pop()
+
+Offer[Q](s, v): // (D[s, v], v)がH[s].top()を改善する時、H[s]とQにpushする
+	a = (D[s, v], v)
+	if a < H[s].top():
+		H[s].push(a)
+		Q.push(s)
+
+R&R(G):
+	D = Matrix(n, n, infinity)
+	settled = Matrix(n, n, false)
+	L[s] = empty list for each s
+	H[s] = empty stack for each s
+	ptr[e] = 0 for each edge e
+
+	for s in V:
+		D[s, s] = (0, 0)
+		Settle(s, s)
+
+	for r = 1,...,n - 1:
+		Q = Stack(V)
+		while Q is nonempty: // Report candidate vertices
+			u = Q.pop()
+			for each incoming edge e = (s, u):
+				while ptr[e] < |L[u]| and settled[s, L[u][ptr[e]]]:
+					ptr[e] += 1
+
+				if ptr[e] < |L[u]|:
+					Offer[Q](s, L[u][ptr[e]])
+				else if H[u] is nonempty:
+					Offer[Q](s, H[u].top().vertex)
+
+		for s in V: // Settle the next candidate from each source
+			if H[s] is nonempty:
+				Settle(s, H[s].top().vertex)
+
+	return the distance coordinate of D
+\end{pseudocode}
+
+\section{正当性}\label{sec:correctness}
+
+Lemma~\ref{lem:propagation}, \ref{lem:next}では、第$r$反復（$1 \le r < n$）の開始時に、各$L[s]$が$s$から到達可能な頂点を$\kappa(s, \cdot)$の昇順に並べた列の先頭$r$頂点（$r$頂点未満ならそのすべて）に等しく、かつ全ての$v \in L[s]$に対して$D[s, v] = \delta(s, v)$が成り立つと仮定する。また、$S_s$を$L[s]$に含まれる頂点集合とする。
+
+\begin{lemma}[候補の伝播]\label{lem:propagation}
+第$r$反復における$Q$のwhileループについて、以下が成り立つ。
+\begin{enumerate}[label=(\roman*)]
+	\item ループは終了する。
+	\item $\texttt{Offer}(s, v)$が呼ばれるとき、$v \notin S_s$である。
+	\item ループ終了時の$H[s]$のtopのキーを$h_s$（空なら$\infty$）とし、候補頂点が存在しないことを表す記号を$\bot \notin V$とする。各辺$e = (s, u)$に対し、
+		\[
+			z_e =
+			\begin{cases}
+				\displaystyle\argmin_{v \in S_u \setminus S_s} \kappa(u, v),
+					& S_u \setminus S_s \ne \emptyset,\\[6pt]
+				H[u].\texttt{top().vertex},
+					& S_u \setminus S_s = \emptyset,\ h_u \ne \infty,\\
+				\bot, & \text{otherwise}
+			\end{cases}
+		\]
+		と定める。$z_e \ne \bot$ならば、$h_s \le \bigl(D[s, z_e], z_e\bigr)$が成り立つ。
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+$Q$に関するwhileループ中に$D$と$L$は変化しない。ここで、固定した$s$について\texttt{Offer}で$H[s]$にpushされるkeyは狭義単調減少する。各$s$についてpushされうるkeyは有限個であるため、$Q$にpushされる頂点は有限回であり、(i)が従う。
+
+反復の開始時には\texttt{Settle}の処理により、空でない$H[s]$のtopは$S_s$に属さない。この性質が保存することを確認して(ii)を示す。辺$e = (s, u)$を固定する。\texttt{if ptr[e] < |L[u]|}の分岐によって\texttt{Offer}が行われる際、提示される頂点は定義から$S_s$に属さず、性質が保存される。そうでない時、$S_u \subseteq S_s$である。$H[u]$のtopの候補$v$が存在する時、$v$は$u$から到達可能な未確定頂点である。従って、$L$に関する仮定により$|S_u| = r \ge |S_s|$であるため、$S_u = S_s$である。よって$v \notin S_s$となり性質が保存され、(ii)が示された。
+
+アルゴリズムより、全ての頂点は最初に$Q$に挿入され、また$H[u].\texttt{top()}$が更新されるたびに$u$は$Q$に挿入される。従って、各辺$e = (s, u)$は$H[u].\texttt{top()}$が最終的な値になった後にも処理される。$z_e \ne \bot$ならばその際に$\texttt{Offer}(s, z_e)$が呼ばれる。$H[s].\texttt{top()}$は増加しないため、(iii)が従う。
+\end{proof}
+
+\begin{lemma}[次に確定する頂点]\label{lem:next}
+補題~\ref{lem:propagation}(iii)の$h_s$は、$h_s = \kappa_s^* \coloneq \min_{v \notin S_s} \kappa(s, v)$を満たす。\footnote{空集合上の最小値は$\infty$とする。}
+\end{lemma}
+
+\begin{proof}
+緩和処理とLemma~\ref{lem:propagation}(ii)より、任意の始点$u$について$h_u \ge \min_{x \notin S_u} \kappa(u, x)$である。$s$から到達可能な未確定頂点が存在しなければ、$h_s = \kappa_s^* = \infty$が成立する。
+
+そうでないとき、$S_s$外の到達可能頂点のうち$\kappa(s, v)$が最小の頂点を$v$とし、$p_0 = s$から$p_\ell = v$への最短経路\footnote{ホップ数を含めた距離対$\delta$を最小化する最短経路である。}を$P = (p_0, p_1, \ldots, p_\ell)$とする。任意の$i$と任意の$x \notin S_s$について、もし$\kappa(p_i, x) < \kappa(p_i, v)$ならば、成分ごとの加算と共通の頂点IDによるタイブレークより
+\[
+	\kappa(s, x) \le \bigl(\delta(s, p_i) + \delta(p_i, x),\, x\bigr) < \bigl(\delta(s, p_i) + \delta(p_i, v),\, v\bigr) = \kappa(s, v)
+\]
+となり、$v$の最小性に矛盾する。従って、任意の$i$について$v = \argmin_{x \notin S_s} \kappa(p_i, x)$である。特に$v \notin S_{p_i}$のとき、任意の$x \in S_{p_i}$は$\kappa(p_i, x) < \kappa(p_i, v)$を満たすため$S_s$に属し、$S_{p_i} \subseteq S_s$が成り立つ。$v$は$s$と$p_i$の双方から到達可能かつ未確定なので$|S_{p_i}| = |S_s| = r$であり、$S_{p_i} = S_s$である。
+
+$v \in S_{p_i}$または$h_{p_i} = \kappa(p_i, v)$が成り立つことを、$i = \ell, \ldots, 0$の順に帰納法で示す。$i = \ell$のときは$v \in S_v$より成立する。$v \notin S_{p_i}$ならば$S_{p_i} = S_s$である。辺$e = (p_i, p_{i+1})$を考えると、$v \in S_{p_{i+1}}$の場合（$\kappa(p_{i+1}, v)$の最小性より）も、$v \notin S_{p_{i+1}}$の場合（$S_{p_{i+1}} = S_s$と帰納法の仮定より）も、Lemma~\ref{lem:propagation}(iii)により$z_e = v$となる。$v$は$p_i$から次に確定すべき頂点なので、Dijkstra法と同様の議論により$D[p_i, v] = \delta(p_i, v)$である。従って、
+\[
+	\kappa(p_i, v) \le h_{p_i} \le \bigl(D[p_i, v], v\bigr) = \kappa(p_i, v)
+\]
+となる。$i = 0$とすれば$h_s = \kappa(s, v) = \kappa_s^*$が従う。
+\end{proof}
+
+\begin{lemma}[確定した頂点の順序]\label{lem:order}
+$r - 1$反復（$1 \le r \le n$）の終了後\footnote{$r = 1$のときは各始点自身の距離が確定した直後}、各$L[s]$は$s$から到達可能な頂点を$\kappa(s, \cdot)$の昇順に並べたものの先頭$r$頂点（$r$個未満なら全て）に等しく、かつ全ての$v \in L[s]$について$D[s, v] = \delta(s, v)$が成り立つ。
+\end{lemma}
+
+\begin{proof}
+$r$についての帰納法で示す。$r = 1$のときは$L[s] = [s]$かつ$D[s, s] = (0, 0) = \delta(s, s)$より成立する。第$r$反復の開始時に主張が成立すると仮定すると、補題~\ref{lem:propagation}(i)よりwhileループは終了し、補題~\ref{lem:next}より$H[s].\texttt{top()}$は未確定頂点の最小のキー$\kappa_s^*$を持つ。$H[s]$が空でなくそのtopの頂点が$v$であれば、$\kappa(s, v) \le (D[s, v], v) \le h_s = \kappa(s, v)$となるため、\texttt{Settle}が$v$を$L[s]$に追加する時点で$D[s, v] = \delta(s, v)$が成り立つ。$H[s]$が空であれば$L[s]$は変化しない。
+\end{proof}
+
+補題~\ref{lem:order}で$r = n$とすれば、APSPに対する\texttt{R\&R}の正当性が従う。
+
+\section{計算量}\label{sec:complexity}
+
+\begin{lemma}\label{lem:work}
+最大入次数と最大出次数がともに定数であるとき、任意の整数$1 \le k \le n$に対し、始点自身の確定と最初の$k - 1$反復に要する時間は、$D$と$\mathrm{settled}$の初期化を除き$O(nk)$である。この実行中、各始点が$D$と$\mathrm{settled}$で書き換える要素は$O(k)$個であり、$D$と$\mathrm{settled}$以外の補助空間は$O(nk)$である。
+\end{lemma}
+
+\begin{proof}
+全始点での\texttt{Settle}の呼び出し回数は$O(nk)$回であり、定数出次数の仮定より各呼び出しでの$D$の更新は$O(1)$個である。\texttt{Offer}で一度$H[s]$にpushされた$(D[s, v], v)$は、$D[s, v]$が変化するまで再びpushされないため、スタック$H[s]$全体へのpushおよびpopは合計$O(nk)$回である。
+
+$Q$へpushされる回数の総和は$H$へのpush回数と各反復での初期の$n$回のpushの和に等しく、$O(nk)$回である。また、各$\mathrm{ptr}[e]$は高々$k$回しか進まず、頂点の入次数は定数のため、$Q$に関するwhileループの計算量は$O(nk + mk) = O(nk)$である。
+
+各始点について距離対の更新と確定はそれぞれ$O(k)$回なので、$D$と$\mathrm{settled}$の自身の行で書き換える要素は$O(k)$個である。また、$L$、$H$、$Q$への挿入回数は全体で$O(nk)$、その他のデータ構造は空間$O(n + m) = O(n)$なので、補助空間は$O(nk)$である。
+\end{proof}
+
+$k = n$とすれば、行列の初期化と出力も含めて\texttt{R\&R}の時間・空間計算量はともに$O(n^2)$である。
+
+\subsection{一般次数および負重みへの拡張}\label{sec:generalize}
+まずJohnsonの再重み付け~\cite{johnson}により、Bellman--Ford法~\cite{bellman1958}を用いて負閉路を検出するか頂点ポテンシャルを$O(n + nm)$時間で計算し、負重みのケースを非負重みのケースに帰着する。次に、既知の次数削減変換~\cite[Section~2]{duan2025}により、再重み付け後のグラフを$O(n + m)$時間で全ての距離を保存する$N = O(n + m)$頂点・辺の等価な定数次数グラフに変換する。このグラフ上で\texttt{R\&R}を実行するのに$O(N^2) = O((n + m)^2)$時間、ポテンシャルから元の距離を復元するのに$O(n^2)$時間かかる。$O(n + nm)$と$O(n^2)$はいずれも$O((n + m)^2)$に収まるため、定理~\ref{thm:main}が従う。
+
+\section{R\&R algorithmの変種}\label{sec:variants}
+
+\subsection{近傍 \texorpdfstring{$k$}{k} 頂点を探す探索}\label{sec:topk}
+非負実数重みを持ち最大入次数と最大出次数がともに定数である有向グラフ$G$について\footnote{次数削減で導入される補助頂点が近傍$k$頂点に含まれてしまい、元の頂点を押し出す可能性があるため。}、整数$1 \le k \le n$を固定する。各始点$s$に対して、$s$から到達可能な頂点のうち$\kappa(s, \cdot)$の昇順で最初の$k$頂点（$s$自身を含む。到達可能な頂点が$k$個未満なら全て）とその最短経路長を求める問題を考える。以下では3つの実装とそれぞれの時間・空間計算量を与える。
+
+\texttt{R\&R}の反復を$r = 1, \ldots, k - 1$で打ち切り、各$L[s]$と対応する距離を返す。補題~\ref{lem:order}よりこれは正確な近傍$k$頂点を与え、補題~\ref{lem:work}より行列の初期化を除く時間計算量は$O(nk)$である。残る課題は$D$と$\mathrm{settled}$の$O(n^2)$初期化コストを避けることである。
+
+そのために、$D$と$\mathrm{settled}$の各行を、未登録のキーに対してそれぞれ$\infty$とfalseを返す（参照時に挿入を行わない）辞書で置き換える。補題~\ref{lem:work}より、各辞書に格納される要素数は高々$O(k)$個である。よって、全体の初期化が$O(nk)$、参照と更新がそれぞれ$O(1)$の辞書が必要になる:
+\begin{itemize}
+	\item \textbf{$O(1)$時間のメモリ確保と空間計算量$O(n^2)$:}
+	$D$と$\mathrm{settled}$をSparse Set~\cite{briggs-torczon}で実装する。未初期化メモリを$O(1)$時間で確保できる仮定の下、決定的$O(nk)$時間・$O(n^2)$空間で実行できる。
+
+	\item \textbf{word-RAMモデルおよび$k = (\log n)^{O(1)}$:}
+	頂点ID、添字、および辞書キーに対してword-RAM演算（語長$\Theta(\log n)$）を用い\footnote{辺重みと距離は$O(1)$時間の比較・加算を支える厳密実数レジスタに格納する。}、$D$と$\mathrm{settled}$をP\v{a}tra\c{s}cuとThorup~\cite{patrascu-thorup}の動的整数辞書で実装する。各辞書は$O(k)$空間で参照と更新を決定的$O(1)$時間で行えるため、決定的$O(nk)$時間・$O(nk)$空間で実行できる。
+
+	\item \textbf{ランダム化ハッシュ（Randomized hashing）:}
+	期待$O(1)$時間の参照・更新が可能なハッシュテーブルで$D$と$\mathrm{settled}$を実装する。これにより、期待$O(nk)$時間・最悪$O(nk)$空間で実行できる。
+\end{itemize}
+
+\subsection{ヒューリスティクス}\label{sec:heuristics}
+非負実数重みを持つ有向グラフ（例えばSection~\ref{sec:generalize}の前処理後）に対して、キャッシュ局所性を改善し、疎なグラフ上で距離に関する比較・加算回数を削減するための2つのヒューリスティクス（ブロック化と辺キャッシュ）を述べる。
+
+\subsubsection{ブロック化}\label{sec:blocking}
+基本的なR\&R algorithmでは、各反復で始点ごとに1頂点しか確定しないため、始点間の切り替えが頻繁に発生し、キャッシュ局所性が悪く``Report''フェーズのオーバーヘッドも大きい。そこでブロックサイズ$B \in \mathbb{Z}_{\ge 1}$を導入する。全ての未完了\footnote{始点$s$から到達可能な全ての頂点が確定したとき（同値に$\kappa_s^* = \infty$のとき）、$s$は\emph{完了（finished）}であるという。}の始点$s$が$|L[s]| = r$を満たす状態から、各未完了の始点を$|L[s]| = \min\{r + B, n\}$に達するか完了するまで、次の2つのフェーズで処理する:
+\begin{enumerate}
+	\item \textbf{Run Phase:} 各始点$s$について、他の始点を待たずに次の頂点が局所的に確定できる限り、最大$B$頂点まで連続して確定する。
+	\item \textbf{Report Phase:} $|L[s]| < \min\{r + B, n\}$のまま残った未完了の始点を、$|L[s]|$の昇順に1頂点ずつ進める。
+\end{enumerate}
+
+\textbf{次のキーの漸化式。}
+各$L[s]$が$s$から到達可能な頂点の$\kappa(s, \cdot)$の昇順での先頭$|L[s]|$頂点からなると仮定し、$S_s$を$L[s]$に含まれる頂点集合とする。キーへの加算を$((d, \ell), v) + (w(e), 1) \coloneq ((d + w(e), \ell + 1), v)$（$\infty + (w(e), 1) = \infty$）と拡張すると、$s$から次に確定すべきキー$\kappa_s^* \coloneq \min_{v \notin S_s} \kappa(s, v)$は
+\begin{equation}\label{eq:blocking-rec}
+	\kappa_s^* = \min_{e = (s, u) \in E} c(e), \qquad
+	c(e) \coloneq \min_{v \notin S_s} \kappa(u, v) + (w(e), 1)
+\end{equation}
+を満たす。
+
+\textbf{Run Phase.}
+各出辺$e = (s, u)$について、$\mathrm{ptr}[e]$を進めて$L[u] \setminus S_s$の最初の頂点$v$を探す。辺の寄与$c(e)$は次の3つのケースに分かれる:
+\begin{itemize}
+	\item \textbf{Found:} そのような頂点$v$が存在する場合。$L[u]$は$\kappa(u, \cdot)$でソートされているため、$c(e) = \kappa(u, v) + (w(e), 1)$である。
+	\item \textbf{Done:} そのような$v$が存在せず、かつ$u$が完了している場合。$c(e) = \infty$である。
+	\item \textbf{NotFound:} そのような$v$が存在せず、かつ$u$が未完了の場合。このとき$S_u \subseteq S_s$であり、全ての$v \notin S_s$は$\kappa(u, v) > \kappa(u, L[u].\texttt{back()})$（$L[u].\texttt{back()}$は$L[u]$の末尾の頂点）を満たすため、$c(e) > \kappa(u, L[u].\texttt{back()}) + (w(e), 1)$である。
+\end{itemize}
+\textbf{Found}および\textbf{Done}の辺にわたる$c(e)$の最小値が、全ての\textbf{NotFound}の辺の下界以下であれば、その最小値が$\kappa_s^*$に等しい。この最小キーが有限ならばその頂点成分を即座に確定して同じ始点$s$について処理を繰り返し、$\infty$ならば$s$を完了とマークする。
+
+\textbf{Report Phase.}
+$|L[s]| < \min\{r + B, n\}$のまま残った未完了の始点について、$j = r, \ldots, \min\{r + B, n\} - 1$を昇順に辿り、$|L[s]| = j$である全ての未完了の始点を同時に1頂点進める。
+
+ステップ$j$の開始時、全ての未完了の始点$u$は$|L[u]| \ge j$を満たす。$|L[s]| = j$の始点$s$の出辺$e = (s, u)$が\textbf{NotFound}（$S_u \subseteq S_s$かつ$u$が未完了）であれば、$|S_u| \ge j = |S_s|$より$S_u = S_s$かつ$|L[u]| = j$が強制されるため、$u$もまたステップ$j$に参加する（もし$|L[u]| > j$なら$L[u] \setminus S_s \ne \emptyset$となり$e$は\textbf{Found}である）。従って$c(e) = \kappa_u^* + (w(e), 1)$であり、ステップ$j$は参加する始点集合の中で閉じている。
+
+$b_s$を$s$の\textbf{Found}および\textbf{Done}の辺にわたる$c(e)$の最小値とし、$E'$を参加する始点から出る\textbf{NotFound}の辺集合とする。各参加始点$s$は
+\[
+	\kappa_s^* = \min\left\{b_s,\ \min_{e = (s, u) \in E'} \bigl(\kappa_u^* + (w(e), 1)\bigr)\right\}
+\]
+を満たす。各参加始点の候補キーを$q_s = b_s$で初期化し、有限の$q_s$を持つ始点をスタックの作業リスト（重複を避けるための真偽値フラグ付き）にpushして、改善$q_u + (w(e), 1) < q_s$を$E'$に沿って逆向きに伝播させる。どの$q_s$も常に$\kappa_s^*$以上である。逆に、任意の有限な$\kappa_s^*$に対して、上式の最小値を与える$E'$上の辺を辿ると距離対が狭義単調減少するため、有限ステップで$b_u = \kappa_u^*$を満たす$u$に到達する。よって伝播は終了し、全ての参加始点について正確な$\kappa_s^*$が得られる。各参加始点$s$について、$\kappa_s^* < \infty$ならその頂点を確定し、$\kappa_s^* = \infty$なら$s$を完了とマークする。ブロックの終了時には、再び全ての未完了の始点が$|L[s]| = \min\{r + B, n\}$を満たす。
+
+なお、ここでのブロック化は最悪$O(n^2)$時間アルゴリズムとしてではなく、実用上のヒューリスティクスとして用いる。
+
+\subsubsection{辺キャッシュ（Edge Caching）}\label{sec:edge-caching}
+ブロック化の漸化式~\eqref{eq:blocking-rec}は$L[u]$から直接$\kappa_s^*$を計算するため、$D$や$H$を明示的に管理する必要がない。代わりに各$L[s]$に確定した頂点IDとそのキーを保存し、各辺$e$に候補値を1つだけキャッシュする。具体的には、各辺$e = (s, u)$について、$\mathrm{ptr}[e]$が$L[u] \setminus S_s$の最初の未確定頂点$v$を見つけた時点で$\kappa(u, v) + (w(e), 1)$を一度だけ計算して$e$にキャッシュする。このキャッシュ値は$v$が$s$から確定されるまで有効であり、確定された時点で再計算する。
+
+これにより\texttt{Settle}内の辺緩和処理が不要となり、辺重みの加算はキャッシュ候補の計算、\textbf{NotFound}の下界評価、およびReport Phaseでのキー伝播の場面に限定されるため、1頂点の確定あたりに更新される辺の数が削減される。
+
+\section{比較・加算回数}\label{sec:evaluation}
+ハードウェアに依存せずにR\&R algorithmを評価し、中規模のグラフサイズでもすでにDijkstra法より少ない実数の比較・加算回数で動作することを示すため、本節では両アルゴリズムのこれらの演算回数を定量的に比較する。\footnote{実験に用いたベンチマークコードは\url{https://github.com/Vi24E/Report-and-Run}で公開している。}
+
+テストには、$n$頂点・平均出次数$\rho$（$m = \rho n$辺）のランダム単純有向グラフ$G(n, m)$を用いる。これは、自己ループを除く全$n(n - 1)$本の有向辺から相異なる$m$本を非復元一様ランダムに抽出して生成した。各辺の重みは$\{1, 2, \ldots, 10^9\}$から独立一様に選び$2^{20}$で割った値とした。各$(n, \rho)$について異なる乱数シードで16回試行し、演算回数の平均を取った。
+
+計測対象は有限な実数距離同士の基本比較回数と、距離に辺重みを足す実数加算回数のみとし、その他の演算は含めない。比較対象として、添字付き2分ヒープ、4分ヒープ、およびFibonacci Heapを用いたDijkstra法と、基本的なR\&RおよびBlocked R\&R（ブロック化と辺キャッシュを組み合わせた$B = 32$の実装）を比べる。\footnote{ベンチマーク実装では、Dijkstra法および基本R\&Rともに、すでに確定済みの頂点への辺緩和をスキップするなどの軽微な最適化を含めている。}表~\ref{tab:ops-cmp}および表~\ref{tab:ops-add}\footnote{表~\ref{tab:ops-add}において3種類のDijkstra実装が同じ列にまとめられているのは、稀に起こる同距離タイブレークによる微小な差が表示桁数に影響しないためである。}に、$n \in \{1024, 2048, 4096\}$および$\rho \in \{1.5, 2, 4, 8\}$に対する$n^2$で正規化した平均比較回数・平均加算回数を示す。
+
+Dijkstra法とR\&Rのいずれも、理論的な計算量上界と整合する比較回数の傾向を示している。さらに、これらのランダムグラフ上でブロック化と辺キャッシュは有効なヒューリスティクスであることが分かる。テストした全ての$(n, \rho)$において、Blocked R\&Rは3種類すべてのDijkstra実装より少ない有限実数比較回数・加算回数\footnote{$\rho = 1.5$かつ$n \in \{1024, 2048\}$では表~\ref{tab:ops-add}上でいずれも$0.36$に丸められているが、丸める前の平均値は狭義に小さい（$0.3555 < 0.3559$および$0.3603 < 0.3648$）。}を達成している（基本R\&RがFibonacci Heap版Dijkstraより多くの有限実数比較を要する$n = 1024, \rho = 8$のケースも含む）。特に、$\rho \ge 2$における加算回数の大幅な減少は辺キャッシュの直接的な効果である。
+
+\begin{table}[H]
+\centering
+\caption{ランダム有向グラフ$G(n, \rho n)$における$n^2$あたりの平均有限実数比較回数（16試行。「Fib」はFibonacci Heap、「Blocked」はブロック化$B = 32$と辺キャッシュを組み合わせたR\&Rを表す）。}\label{tab:ops-cmp}
+\begin{tabular}{rrccccc}
+\toprule
+$n$ & $\rho$ & Dijkstra (2-ary) & Dijkstra (4-ary) & Dijkstra (Fib) & R\&R & Blocked ($B=32$) \\
+\midrule
+1024 & 1.5 &  3.34 &  3.69 &  2.46 &  0.31 &  0.27 \\
+     & 2   &  7.95 &  8.67 &  5.89 &  1.24 &  1.07 \\
+     & 4   & 16.18 & 16.87 & 12.23 &  6.55 &  4.89 \\
+     & 8   & 20.70 & 21.22 & 16.22 & 17.60 & 12.67 \\
+\midrule
+2048 & 1.5 &  4.10 &  4.50 &  3.03 &  0.32 &  0.28 \\
+     & 2   &  9.21 &  9.85 &  6.85 &  1.22 &  1.01 \\
+     & 4   & 18.08 & 18.93 & 13.66 &  6.55 &  4.90 \\
+     & 8   & 22.72 & 23.07 & 17.72 & 17.55 & 12.47 \\
+\midrule
+4096 & 1.5 &  4.64 &  5.05 &  3.45 &  0.30 &  0.26 \\
+     & 2   & 10.57 & 11.35 &  7.88 &  1.23 &  1.01 \\
+     & 4   & 19.98 & 20.67 & 15.07 &  6.52 &  4.84 \\
+     & 8   & 24.75 & 25.25 & 19.25 & 17.56 & 12.40 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{ランダム有向グラフ$G(n, \rho n)$における$n^2$あたりの平均実数加算回数（16試行）。3種類のDijkstra実装は表示精度の範囲で一致する。}\label{tab:ops-add}
+\begin{tabular}{rrccc}
+\toprule
+$n$ & $\rho$ & Dijkstra (2-ary / 4-ary / Fib) & R\&R & Blocked ($B=32$) \\
+\midrule
+1024 & 1.5 & 0.36 & 0.36 & 0.36 \\
+     & 2   & 0.75 & 0.75 & 0.70 \\
+     & 4   & 1.97 & 1.97 & 1.05 \\
+     & 8   & 3.99 & 3.99 & 1.26 \\
+\midrule
+2048 & 1.5 & 0.36 & 0.36 & 0.36 \\
+     & 2   & 0.76 & 0.76 & 0.65 \\
+     & 4   & 1.97 & 1.97 & 1.03 \\
+     & 8   & 3.99 & 3.99 & 1.12 \\
+\midrule
+4096 & 1.5 & 0.36 & 0.36 & 0.35 \\
+     & 2   & 0.77 & 0.77 & 0.65 \\
+     & 4   & 1.96 & 1.96 & 0.99 \\
+     & 8   & 4.00 & 4.00 & 1.06 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{AI Disclosure}
+本研究はOpenAIのGPT Astraとの協働により行われた。論文の執筆は主に著者が行い、GoogleのGemini Neonの編集支援を受けた。実験に用いたコードはOpenAIのGPT Astraにより生成された。
+
+\begin{thebibliography}{99}
+
+\bibitem{floyd1962}
+Robert W. Floyd.
+Algorithm 97: Shortest path.
+\emph{Communications of the ACM}, 5(6):345, 1962.
+\url{https://doi.org/10.1145/367766.368168}.
+
+\bibitem{warshall1962}
+Stephen Warshall.
+A theorem on Boolean matrices.
+\emph{JACM}, 9(1):11--12, 1962.
+\url{https://doi.org/10.1145/321105.321107}.
+
+\bibitem{fredman1987}
+Michael L. Fredman and Robert E. Tarjan.
+Fibonacci heaps and their uses in improved network optimization algorithms.
+\emph{JACM}, 34(3):596--615, 1987.
+\url{https://doi.org/10.1145/28869.28874}.
+
+\bibitem{dijkstra}
+Edsger W. Dijkstra.
+A note on two problems in connexion with graphs.
+\emph{Numerische Mathematik}, 1:269--271, 1959.
+
+\bibitem{pettie2002}
+Seth Pettie.
+On the comparison-addition complexity of all-pairs shortest paths.
+\emph{ISAAC}, LNCS 2518, pp.~32--43, 2002.
+
+\bibitem{pettie2004}
+Seth Pettie.
+A new approach to all-pairs shortest paths on real-weighted graphs.
+\emph{Theoretical Computer Science}, 312(1):47--74, 2004.
+
+\bibitem{pettie-ramachandran2005}
+Seth Pettie and Vijaya Ramachandran.
+A shortest path algorithm for real-weighted undirected graphs.
+\emph{SIAM Journal on Computing}, 34(6):1398--1431, 2005.
+\url{https://doi.org/10.1137/S0097539702419650}.
+
+\bibitem{alman-williams2026}
+Josh Alman and Virginia Vassilevska Williams.
+Truly subquadratic 3SUM and truly subcubic APSP via triangles in sparse lopsided graphs.
+arXiv:2610.06783, 2026.
+\url{https://arxiv.org/abs/2610.06783}.
+
+\bibitem{orlin-vegh}
+James B. Orlin and L\'aszl\'o A. V\'egh.
+Directed shortest paths via approximate cost balancing.
+\emph{SODA}, pp.~235--254, 2021; \emph{JACM}, 2023.
+\url{https://doi.org/10.1145/3565019}.
+
+\bibitem{karger1993}
+David R. Karger, Daphne Koller, and Steven J. Phillips.
+Finding the hidden path: Time bounds for all-pairs shortest paths.
+\emph{SIAM Journal on Computing}, 22(6):1199--1217, 1993.
+
+\bibitem{brodnik-grgurovic}
+Andrej Brodnik and Marko Grgurovi\v{c}.
+Solving all-pairs shortest path by single-source computations: Theory and practice.
+\emph{Discrete Applied Mathematics}, 231:119--130, 2017.
+\url{https://doi.org/10.1016/j.dam.2017.03.008}.
+
+\bibitem{duan2025}
+Ran Duan, Jiayi Mao, Xiao Mao, Xinkai Shu, and Longhui Yin.
+Breaking the sorting barrier for directed single-source shortest paths.
+\emph{STOC}, 2025.
+\url{https://arxiv.org/abs/2504.17033}.
+
+\bibitem{bellman1958}
+Richard Bellman.
+On a routing problem.
+\emph{Quarterly of Applied Mathematics}, 16:87--90, 1958.
+\url{https://doi.org/10.1090/qam/102435}.
+
+\bibitem{johnson}
+Donald B. Johnson.
+Efficient algorithms for shortest paths in sparse networks.
+\emph{JACM}, 24(1):1--13, 1977.
+
+\bibitem{briggs-torczon}
+Preston Briggs and Linda Torczon.
+An efficient representation for sparse sets.
+\emph{ACM Letters on Programming Languages and Systems},
+2(1--4):59--69, 1993.
+\url{https://doi.org/10.1145/176454.176484}.
+
+\bibitem{patrascu-thorup}
+Mihai P\v{a}tra\c{s}cu and Mikkel Thorup.
+Dynamic integer sets with optimal rank, select, and predecessor search.
+\emph{FOCS}, pp.~166--175, 2014.
+\url{https://arxiv.org/abs/1408.3045}.
+
+\end{thebibliography}
+
+\end{document}
